@@ -368,6 +368,9 @@ preview kind name id result="":
       echo "==> Open up access..."
       case "$kind" in
         vendor) access='{"canList": ["owner"], "canPreview": ["anyone"], "canRead": ["anyone"]}' ;;
+        # Setting access control replaces all of it, and a challenge must
+        # say who reads its solution: only the owner, as on the platform.
+        challenge) access='{"canList": ["owner"], "canPreview": ["anyone"], "canRead": ["anyone"], "canStart": ["anyone"], "canReadSolution": ["owner"]}' ;;
         *) access='{"canList": ["owner"], "canPreview": ["anyone"], "canRead": ["anyone"], "canStart": ["anyone"]}' ;;
       esac
       jq -nc --argjson access "$access" '{accessControl: $access}' \

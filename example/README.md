@@ -56,11 +56,16 @@ courses/<course>/
   (the directory's name). `kind` is set from the directory's position.
   `name` and `slug` (both required by the platform) default to the
   directory's name with and without its number prefix: `01-welcome` gets
-  `name = "01-welcome"` and `slug = "welcome"`.
+  `name = "01-welcome"` and `slug = "welcome"`. Each needs a
+  `description`, which the platform requires.
 - A lesson's text lives in numbered pages (`01-overview.md`, ...). On
   iximiuz Labs a module's or lesson's `00-index.md` carries only its
   metadata, so `index.md` is only allowed at the course root, and modules
   hold lessons, not pages.
+- Each page is published as a unit. It starts with its title as a
+  `# Heading` line, which becomes the unit's title (and leaves the
+  text); the unit's name is the file name without its number prefix
+  (`01-overview.md` is `overview`).
 - Other files, such as notes to yourself, are not published.
 - Pages are templates (see [Templates](#templates)). A lesson page sees
   the lesson as `@manifest.*@`, plus `@course.*@` and, in a modular
