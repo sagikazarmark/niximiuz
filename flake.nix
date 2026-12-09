@@ -7,6 +7,11 @@
     nixpkgs.url = "github:NixOS/nixpkgs/nixos-unstable";
     treefmt-nix.url = "github:numtide/treefmt-nix";
     treefmt-nix.inputs.nixpkgs.follows = "nixpkgs";
+
+    # labctl-bin: labctl's release binary, so publishing tools download
+    # rather than build.
+    labx.url = "github:sagikazarmark/labx";
+    labx.inputs.nixpkgs.follows = "nixpkgs";
   };
 
   outputs =
@@ -14,6 +19,7 @@
       self,
       nixpkgs,
       treefmt-nix,
+      labx,
     }:
     let
       systems = [
@@ -55,7 +61,7 @@
         core = import ./lib/core;
 
         # Content-authoring SDK: higher-level interface that translates
-        # channel / labx / access-control concepts down to the core
+        # environment / templating / access-control concepts down to the core
         # output format.
         content =
           { pkgs }:
@@ -86,19 +92,29 @@
       # `(lib.flake { inherit pkgs; }).mkPackages content`.
       mkPackages = { pkgs, content }: (import ./lib/flake { inherit pkgs; }).mkPackages content;
 
-      overlays.default = import ./overlay.nix;
+      # The same for one environment's content, such as a preview
+      # (`content.preview { ... }`): `<kind>-<entry>` derivations.
+      mkEnvironmentPackages =
+        { pkgs, content }: (import ./lib/flake { inherit pkgs; }).flattenEnvironment content;
 
-      packages = forAllSystems (
-        { pkgs, ... }:
-        let
-          # TODO: user should be able to override this
-          pkgs' = pkgs.extend self.overlays.default;
-        in
-        {
-          labctl = pkgs'.labctl;
-          labx = pkgs'.labx;
-        }
-      );
+      # A JSON map of every entry to a hash of what it publishes, to find
+      # the entries two revisions publish differently. Equivalent to
+      # `(lib.flake { inherit pkgs; }).mkFingerprints content`.
+      mkFingerprints = { pkgs, content }: (import ./lib/flake { inherit pkgs; }).mkFingerprints content;
+
+      # A content repository's whole flake: packages, previews and
+      # workspaces, fingerprints, checks and a dev shell, for every
+      # system. Takes `nixpkgs`, optional `systems` and mkContentPipeline's
+      # arguments (without `pkgs`). See lib/flake/mk-flake.nix.
+      mkFlake = import ./lib/flake/mk-flake.nix {
+        inherit (import ./.) mkContentPipeline;
+        overlay = self.overlays.default;
+      };
+
+      # labx's overlay: `labctl-bin` (labctl's release binary, which the
+      # dev shells use), `labctl` (built from source) and `labx`. Building
+      # content needs none of them.
+      overlays.default = labx.overlays.default;
 
       formatter = forAllSystems ({ pkgs, ... }: (treefmtFor pkgs).config.build.wrapper);
 
@@ -146,15 +162,10 @@
             content = (self.lib.core { inherit pkgs; }).content;
           };
 
-          # Runs the real labx, so it needs the overlay.
-          integration-course =
-            let
-              pkgs' = pkgs.extend self.overlays.default;
-            in
-            import ./tests/integration-course.nix {
-              pkgs = pkgs';
-              core = self.lib.core { pkgs = pkgs'; };
-            };
+          integration-course = import ./tests/integration-course.nix {
+            inherit pkgs;
+            core = self.lib.core { inherit pkgs; };
+          };
         }
       );
     };

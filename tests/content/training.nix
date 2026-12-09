@@ -1,4 +1,5 @@
 {
+  content,
   mockPkgs,
   core,
   ...
@@ -16,93 +17,65 @@ let
     core = recordingCore;
   };
 
-  authored = {
-    name = "";
-    title = "Dagger Workshop";
-    channels = {
-      live = {
-        name = "dagger-workshop";
-        public = true;
+  live = content.mkEnvironment { id = "live"; };
+  dev = content.mkEnvironment { id = "dev"; };
+
+  build =
+    env:
+    contentR.mkTraining {
+      name = "dagger-workshop";
+      inherit env;
+      manifest = {
+        title = "Dagger Workshop";
       };
-      dev = {
-        name = "dagger-workshop.dev";
+      body = "# Welcome";
+      program = "# Program";
+      units = {
+        "unit-01.md" = "# Unit 1 for @env.id@";
       };
     };
-  };
 
-  built = contentR.mkTraining {
-    name = "dagger-workshop";
-    manifest = authored;
-    body = "# Welcome";
-    program = "# Program";
-    units = {
-      "unit-01.md" = "# Unit 1 for __CHANNEL__";
-    };
-  };
-
-  devManifest = built.dev._mockMkTrainingArgs.manifest;
-  liveManifest = built.live._mockMkTrainingArgs.manifest;
+  devArgs = (build dev)._mockMkTrainingArgs;
+  liveManifest = (build live)._mockMkTrainingArgs.manifest;
 in
 {
-  testMkTrainingReturnsAttrsetKeyedByChannel = {
-    expr = builtins.sort builtins.lessThan (builtins.attrNames built);
-    expected = [
-      "dev"
-      "live"
-    ];
-  };
-
-  testMkTrainingEachEntryIsABuilderCall = {
-    expr = built.dev._kind;
+  testMkTrainingIsABuilderCall = {
+    expr = (build dev)._kind;
     expected = "recorded-mkTraining";
   };
 
-  # program and units pass through without __CHANNEL__ substitution.
   testMkTrainingProgramPassedThrough = {
-    expr = built.dev._mockMkTrainingArgs.program;
+    expr = devArgs.program;
     expected = "# Program";
   };
 
-  testMkTrainingUnitsPassedThroughUnsubstituted = {
-    expr = built.dev._mockMkTrainingArgs.units."unit-01.md";
-    expected = "# Unit 1 for __CHANNEL__";
+  testMkTrainingUnitsPassedThrough = {
+    expr = devArgs.units."unit-01.md";
+    expected = "# Unit 1 for @env.id@";
   };
 
   testMkTrainingBodyPassedThrough = {
-    expr = built.dev._mockMkTrainingArgs.body;
+    expr = devArgs.body;
     expected = "# Welcome";
   };
 
-  testMkTrainingDevNameLifted = {
-    expr = devManifest.name;
-    expected = "dagger-workshop.dev";
+  testMkTrainingDevName = {
+    expr = devArgs.manifest.name;
+    expected = "dagger-workshop-dev";
   };
 
-  testMkTrainingLiveNameLifted = {
+  testMkTrainingLiveName = {
     expr = liveManifest.name;
     expected = "dagger-workshop";
   };
 
   testMkTrainingDevTitlePrefixed = {
-    expr = devManifest.title;
-    expected = "DEV: Dagger Workshop";
+    expr = devArgs.manifest.title;
+    expected = "[DEV] Dagger Workshop";
   };
 
   testMkTrainingNoAccessControl = {
-    expr = (liveManifest ? accessControl) || (devManifest ? accessControl);
-    expected = false;
-  };
-
-  testMkTrainingMissingChannelsThrows = {
-    expr =
-      (builtins.tryEval (
-        builtins.deepSeq (contentR.mkTraining {
-          name = "t";
-          manifest = {
-            title = "x";
-          };
-        }) null
-      )).success;
+    expr = (liveManifest ? accessControl) || (devArgs.manifest ? accessControl);
     expected = false;
   };
 }

@@ -1,1 +1,3 @@
-Lesson {{ .Manifest.Title }} of {{ .Course.Title }} ({{ .Channel }})
+# Overview
+
+Lesson @manifest.title@ of @course.title@ (@env.id@)

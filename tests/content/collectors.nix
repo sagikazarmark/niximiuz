@@ -28,25 +28,14 @@ let
     };
   };
 
-  # Stub labx rendering: return the source dir so readFile can hit fixture
-  # files (index.md, solution.md, README.md).
-  stubRender = { source, ... }: source;
-
-  # Build a content with the stubbed renderWithLabx; content builders close
-  # over this at import time.
-  realContent = import ../../lib/content {
-    pkgs = mockPkgs;
-    core = recordingCore;
-  };
-  stubContent = realContent // {
-    renderWithLabx = stubRender;
-  };
-
-  # Re-import each content builder with the stubbed content so orchestrating
-  # mode actually exercises our stub.
+  # Templates render during evaluation, so the builders run for real
+  # against the fixture tree; only the core builders are recorded.
   builderDeps = {
     core = recordingCore;
-    content = stubContent;
+    content = import ../../lib/content {
+      pkgs = mockPkgs;
+      core = recordingCore;
+    };
     pkgs = mockPkgs;
   };
   playgroundBuilder = import ../../lib/content/builders/playground.nix builderDeps;
@@ -56,9 +45,20 @@ let
   courseBuilder = import ../../lib/content/builders/course.nix builderDeps;
 
   presets = import ../../lib/loaders;
+  inherit (builderDeps.content) environment mkEnvironment;
 
-  manifestArgs = name: _path: channel: {
-    inherit name channel;
+  live = mkEnvironment { id = "live"; };
+  dev = mkEnvironment { id = "dev"; };
+
+  # What the pipeline reads from the live manifests.
+  names = {
+    playground.etcd = "etcd-io";
+  };
+
+  manifestArgs = name: _path: env: {
+    inherit name;
+    env = environment.view env;
+    lib.nameOf = environment.nameOf names env;
   };
 
   collectors = presets.content.mkCollectors {
@@ -73,8 +73,17 @@ let
     inherit manifestArgs;
     templateDirs = _path: [ ];
     data = _name: _path: { };
+    templateFunctions = env: {
+      nameOf = {
+        params = [
+          "string"
+          "string"
+        ];
+        fn = a: environment.nameOf names env (builtins.elemAt a 0) (builtins.elemAt a 1);
+      };
+    };
     extraRootFiles =
-      name: _path: channel:
+      name: _path:
       if
         builtins.elem name [
           "etcd"
@@ -82,7 +91,7 @@ let
         ]
       then
         {
-          "docker-bake.json" = mockPkgs.writeText "docker-bake-${name}-${channel}.json" "{}";
+          "docker-bake.json" = mockPkgs.writeText "docker-bake-${name}.json" "{}";
         }
       else
         { };
@@ -90,11 +99,15 @@ let
 
   root = ../fixtures/content;
 
-  playgrounds = collectors.playgrounds (root + "/playgrounds");
-  tutorials = collectors.tutorials (root + "/tutorials");
-  challenges = collectors.challenges (root + "/challenges");
-  trainings = collectors.trainings (root + "/trainings");
-  courses = collectors.courses (root + "/courses");
+  collect = kind: env: collectors.${kind} (root + "/${kind}") env;
+
+  playgrounds = collect "playgrounds" dev;
+  playgroundsLive = collect "playgrounds" live;
+  tutorials = collect "tutorials" dev;
+  tutorialsLive = collect "tutorials" live;
+  challenges = collect "challenges" dev;
+  trainings = collect "trainings" dev;
+  courses = collect "courses" dev;
 in
 {
   # ---------- mkPlaygrounds ----------
@@ -104,36 +117,28 @@ in
     expected = [ "etcd" ];
   };
 
-  testMkPlaygroundsProducesChannels = {
-    expr = builtins.sort builtins.lessThan (builtins.attrNames playgrounds.etcd);
-    expected = [
-      "dev"
-      "live"
-    ];
-  };
-
   testMkPlaygroundsCallsCoreBuilder = {
-    expr = playgrounds.etcd.dev._kind;
+    expr = playgrounds.etcd._kind;
     expected = "rec-playground";
   };
 
   testMkPlaygroundsLivePublicAccessControl = {
-    expr = playgrounds.etcd.live._args.manifest.playground.accessControl.canList;
+    expr = playgroundsLive.etcd._args.manifest.playground.accessControl.canList;
     expected = [ "anyone" ];
   };
 
   testMkPlaygroundsDevDefaultAccessControl = {
-    expr = playgrounds.etcd.dev._args.manifest.playground.accessControl.canList;
+    expr = playgrounds.etcd._args.manifest.playground.accessControl.canList;
     expected = [ "owner" ];
   };
 
   testMkPlaygroundsReadsReadme = {
-    expr = playgrounds.etcd.dev._args.manifest ? markdown;
+    expr = playgrounds.etcd._args.manifest ? markdown;
     expected = true;
   };
 
   testMkPlaygroundsHasBakeRootFile = {
-    expr = playgrounds.etcd.dev._args.rootFiles ? "docker-bake.json";
+    expr = playgrounds.etcd._args.rootFiles ? "docker-bake.json";
     expected = true;
   };
 
@@ -144,46 +149,62 @@ in
     expected = [ "lb" ];
   };
 
-  testMkTutorialsProducesChannels = {
-    expr = builtins.sort builtins.lessThan (builtins.attrNames tutorials.lb);
-    expected = [
-      "dev"
-      "live"
-    ];
-  };
-
   testMkTutorialsCallsCoreBuilder = {
-    expr = tutorials.lb.dev._kind;
+    expr = tutorials.lb._kind;
     expected = "rec-tutorial";
   };
 
-  testMkTutorialsPassesBody = {
-    expr = tutorials.lb.dev._args.body != null;
-    expected = true;
+  # Pages are rendered for the environment, with the pipeline's
+  # template functions.
+  testMkTutorialsRendersBody = {
+    expr = tutorials.lb._args.body;
+    expected = "# Tutorial body\n\nPlay on etcd-io-dev (dev).\n";
+  };
+
+  testMkTutorialsRendersBodyLive = {
+    expr = tutorialsLive.lb._args.body;
+    expected = "# Tutorial body\n\nPlay on etcd-io (live).\n";
+  };
+
+  # Manifests get the environment's lib.
+  testMkTutorialsManifestNameOf = {
+    expr = tutorials.lb._args.manifest.playground.name;
+    expected = "etcd-io-dev";
+  };
+
+  testMkTutorialsDevName = {
+    expr = tutorials.lb._args.rootFiles.".content-name".text;
+    expected = "lb-tutorial-dev";
+  };
+
+  # No authored name: the directory name.
+  testMkChallengesNameDefaultsToDirectory = {
+    expr = challenges."invisible-pod"._args.rootFiles.".content-name".text;
+    expected = "invisible-pod-dev";
   };
 
   testMkTutorialsBodyIsString = {
-    expr = builtins.isString tutorials.lb.dev._args.body;
+    expr = builtins.isString tutorials.lb._args.body;
     expected = true;
   };
 
   testMkTutorialsHasContentNameRootFile = {
-    expr = tutorials.lb.dev._args.rootFiles ? ".content-name";
+    expr = tutorials.lb._args.rootFiles ? ".content-name";
     expected = true;
   };
 
   testMkTutorialsMergesBakeRootFile = {
-    expr = tutorials.lb.dev._args.rootFiles ? "docker-bake.json";
+    expr = tutorials.lb._args.rootFiles ? "docker-bake.json";
     expected = true;
   };
 
   testMkTutorialsDevTitlePrefixed = {
-    expr = tutorials.lb.dev._args.manifest.title;
-    expected = "DEV: Load Balancing";
+    expr = tutorials.lb._args.manifest.title;
+    expected = "[DEV] Load Balancing";
   };
 
   testMkTutorialsManifestStrippedOfName = {
-    expr = tutorials.lb.dev._args.manifest ? name;
+    expr = tutorials.lb._args.manifest ? name;
     expected = false;
   };
 
@@ -195,27 +216,27 @@ in
   };
 
   testMkChallengesCallsCoreBuilder = {
-    expr = challenges."invisible-pod".dev._kind;
+    expr = challenges."invisible-pod"._kind;
     expected = "rec-challenge";
   };
 
   testMkChallengesPassesBody = {
-    expr = challenges."invisible-pod".dev._args.body != null;
+    expr = challenges."invisible-pod"._args.body != null;
     expected = true;
   };
 
   testMkChallengesPassesSolution = {
-    expr = challenges."invisible-pod".dev._args.solution != null;
+    expr = challenges."invisible-pod"._args.solution != null;
     expected = true;
   };
 
   testMkChallengesSolutionIsString = {
-    expr = builtins.isString challenges."invisible-pod".dev._args.solution;
+    expr = builtins.isString challenges."invisible-pod"._args.solution;
     expected = true;
   };
 
   testMkChallengesHasContentNameRootFile = {
-    expr = challenges."invisible-pod".dev._args.rootFiles ? ".content-name";
+    expr = challenges."invisible-pod"._args.rootFiles ? ".content-name";
     expected = true;
   };
 
@@ -227,17 +248,17 @@ in
   };
 
   testMkTrainingsCallsCoreBuilder = {
-    expr = trainings.workshop.dev._kind;
+    expr = trainings.workshop._kind;
     expected = "rec-training";
   };
 
   testMkTrainingsPassesBody = {
-    expr = trainings.workshop.dev._args.body != null;
+    expr = trainings.workshop._args.body != null;
     expected = true;
   };
 
   testMkTrainingsHasContentNameRootFile = {
-    expr = trainings.workshop.dev._args.rootFiles ? ".content-name";
+    expr = trainings.workshop._args.rootFiles ? ".content-name";
     expected = true;
   };
 
@@ -253,21 +274,13 @@ in
     ];
   };
 
-  testMkCoursesProducesChannels = {
-    expr = builtins.sort builtins.lessThan (builtins.attrNames courses.simple);
-    expected = [
-      "dev"
-      "live"
-    ];
-  };
-
   testMkCoursesCallsCoreBuilder = {
-    expr = courses.simple.dev._kind;
+    expr = courses.simple._kind;
     expected = "rec-course";
   };
 
   testMkCoursesBuildsLessonTree = {
-    expr = builtins.sort builtins.lessThan (builtins.attrNames courses.simple.dev._args.children);
+    expr = builtins.sort builtins.lessThan (builtins.attrNames courses.simple._args.children);
     expected = [
       "01-first"
       "02-second"
@@ -275,9 +288,9 @@ in
   };
 
   # Node manifests see the same args as the course manifest (here the
-  # test's manifestArgs: name + channel) plus nodeName.
+  # test's manifestArgs: name, env, lib) plus nodeName.
   testMkCoursesNodeManifestArgs = {
-    expr = courses.simple.dev._args.children."01-first".manifest.description;
-    expected = "first lesson on dev (dev)";
+    expr = courses.simple._args.children."01-first".manifest.description;
+    expected = "first lesson on dev";
   };
 }

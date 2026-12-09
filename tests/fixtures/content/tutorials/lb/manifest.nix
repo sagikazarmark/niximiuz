@@ -1,13 +1,6 @@
-{ name, ... }:
+{ lib, ... }:
 {
-  inherit name;
+  name = "lb-tutorial";
   title = "Load Balancing";
-  channels = {
-    live = {
-      name = "lb-live";
-    };
-    dev = {
-      name = "lb-dev";
-    };
-  };
+  playground.name = lib.nameOf "playground" "etcd";
 }

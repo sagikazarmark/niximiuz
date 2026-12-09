@@ -39,6 +39,62 @@ let
     builtins.foldl' step [ ] chars;
 
   camelToUpperSnake = s: lib.concatMapStringsSep "_" lib.toUpper (splitCamel s);
+
+  # extractBlock: the lines between `@block:<name>` and its end marker in
+  # `content`, joined with "\n" (no trailing newline). `label` names the
+  # source in errors. See readBlock for the marker syntax.
+  extractBlock =
+    label: blockName: content:
+    let
+      lines = lib.splitString "\n" content;
+
+      # A name runs to the first character outside [A-Za-z0-9_-], so
+      # `@block:cd` does not open `@block:cdBack`.
+      startName =
+        line:
+        let
+          m = builtins.match ".*@block:[[:space:]]*([A-Za-z0-9_-]+)([^A-Za-z0-9_-].*)?" line;
+        in
+        if m == null then null else builtins.head m;
+
+      # { name = null; } for a bare `@endblock`, { name = "x"; } for
+      # `@endblock:x`, null for no end marker.
+      endMarker =
+        line:
+        let
+          m = builtins.match ".*@endblock(:[[:space:]]*([A-Za-z0-9_-]+))?([^A-Za-z0-9_:-].*)?" line;
+        in
+        if m == null then null else { name = builtins.elemAt m 1; };
+
+      step =
+        st: line:
+        if st.phase == "before" then
+          if startName line == blockName then st // { phase = "in"; } else st
+        else if st.phase == "in" then
+          let
+            end = endMarker line;
+          in
+          if end != null && (end.name == null || end.name == blockName) then
+            st // { phase = "done"; }
+          # Markers of other blocks nested inside this one are dropped.
+          else if end != null || startName line != null then
+            st
+          else
+            st // { lines = [ line ] ++ st.lines; }
+        else
+          st;
+
+      result = builtins.foldl' step {
+        phase = "before";
+        lines = [ ];
+      } lines;
+    in
+    if result.phase == "before" then
+      throw "${label}: block '${blockName}' not found"
+    else if result.phase == "in" then
+      throw "${label}: block '${blockName}' is not closed (missing @endblock)"
+    else
+      builtins.concatStringsSep "\n" (lib.reverseList result.lines);
 in
 {
   # buildTime: sentinel string replaced by the current UTC timestamp
@@ -61,10 +117,14 @@ in
   buildTime = "__CONTENT_CORE_BUILD_TIME__";
 
   # readBlock: extract a named block from a file. Block markers are
-  # `@block:<name>` and `@endblock`, typically written inside comments
-  # (e.g., `# @block:install` / `// @block:install`). The first matching
-  # block wins; the markers themselves are stripped, the content in between
-  # is returned as-is (with a trailing newline).
+  # `@block:<name>` and `@endblock` (or `@endblock:<name>`), typically
+  # written inside comments (e.g., `# @block:install` / `// @block:install`).
+  # The first matching block wins; the markers themselves are stripped, the
+  # content in between is returned as-is (with a trailing newline).
+  #
+  # Blocks may overlap or nest: inside the requested block, only a bare
+  # `@endblock` or `@endblock:<name>` closes it, and the markers of other
+  # blocks are dropped from the result (as mdBook does with its anchors).
   #
   # Use case: embed named snippets from real scripts / configs into
   # markdown bodies without maintaining two copies.
@@ -86,44 +146,9 @@ in
   # Throws if the block is not found or has no @endblock.
   readBlock =
     file: blockName:
-    let
-      content = builtins.readFile file;
+    extractBlock "readBlock ${toString file}" blockName (builtins.readFile file) + "\n";
 
-      # builtins.split returns alternating strings and match-groups; keep
-      # just the strings to get the lines between newlines.
-      lines = builtins.filter builtins.isString (builtins.split "\n" content);
-      nLines = builtins.length lines;
-
-      # Match "@block:<name>" optionally followed by whitespace and anything
-      # else on the same line. Guards against `@block:foo` matching inside
-      # `@block:foobar` by requiring a space-or-end after the name.
-      startRe = ".*@block:${blockName}([[:space:]].*)?";
-      endRe = ".*@endblock([[:space:]].*)?";
-
-      matchesStart = line: builtins.match startRe line != null;
-      matchesEnd = line: builtins.match endRe line != null;
-
-      findFrom =
-        pred: from:
-        if from >= nLines then
-          -1
-        else if pred (builtins.elemAt lines from) then
-          from
-        else
-          findFrom pred (from + 1);
-
-      startIdx = findFrom matchesStart 0;
-      endIdx = if startIdx < 0 then -1 else findFrom matchesEnd (startIdx + 1);
-    in
-    if startIdx < 0 then
-      throw "readBlock: block '${blockName}' not found in ${toString file}"
-    else if endIdx < 0 then
-      throw "readBlock: block '${blockName}' not terminated (missing @endblock) in ${toString file}"
-    else
-      builtins.concatStringsSep "\n" (
-        builtins.genList (i: builtins.elemAt lines (startIdx + 1 + i)) (endIdx - startIdx - 1)
-      )
-      + "\n";
+  inherit extractBlock;
 
   # toBuildArgs: convert a camelCase-keyed attrset into an UPPER_SNAKE-keyed
   # attrset, suitable for use as Docker Bake `args` (which feed Dockerfile

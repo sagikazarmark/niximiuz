@@ -17,74 +17,78 @@ let
     core = recordingCore;
   };
 
+  live = content.mkEnvironment { id = "live"; };
+  dev = content.mkEnvironment { id = "dev"; };
+
   authored = {
-    name = "";
     title = "Load Balancing 101";
-    channels = {
-      live = {
-        name = "lb-101";
-        public = true;
-      };
-      dev = {
-        name = "lb-101.dev";
-      };
+    public = true;
+  };
+
+  build =
+    env:
+    contentR.mkTutorial {
+      name = "lb-101";
+      inherit env;
+      manifest = authored;
+      body = "# Intro for @env.id@";
     };
-  };
 
-  built = contentR.mkTutorial {
-    name = "lb-101";
-    manifest = authored;
-    body = "# Intro for __CHANNEL__";
-  };
+  devArgs = (build dev)._mockMkTutorialArgs;
+  devManifest = devArgs.manifest;
+  liveManifest = (build live)._mockMkTutorialArgs.manifest;
 
-  devManifest = built.dev._mockMkTutorialArgs.manifest;
-  liveManifest = built.live._mockMkTutorialArgs.manifest;
+  # Caller-supplied postResolve: records what it saw.
+  hookedArgs =
+    (contentR.mkTutorial {
+      name = "lb-101";
+      env = dev;
+      manifest = authored;
+      body = "";
+      postResolve =
+        env: resolved:
+        resolved
+        // {
+          _hookEnv = env;
+          _sawName = resolved.name;
+        };
+    })._mockMkTutorialArgs;
 in
 {
-  # ---------- return shape ----------
-
-  testMkTutorialReturnsAttrsetKeyedByChannel = {
-    expr = builtins.sort builtins.lessThan (builtins.attrNames built);
-    expected = [
-      "dev"
-      "live"
-    ];
-  };
-
-  testMkTutorialEachEntryIsABuilderCall = {
-    expr = built.dev._kind;
+  testMkTutorialIsABuilderCall = {
+    expr = (build dev)._kind;
     expected = "recorded-mkTutorial";
   };
 
   # ---------- passthrough to core ----------
 
-  # `name` and `body` pass through unchanged (body is not channel-substituted;
-  # __CHANNEL__ substitution is manifest-only, matching labx semantics).
+  # `name` and `body` pass through unchanged: static mode renders nothing.
   testMkTutorialNamePassedThrough = {
-    expr = built.dev._mockMkTutorialArgs.name;
+    expr = devArgs.name;
     expected = "lb-101";
   };
 
-  testMkTutorialBodyPassedThroughUnsubstituted = {
-    expr = built.dev._mockMkTutorialArgs.body;
-    expected = "# Intro for __CHANNEL__";
+  testMkTutorialBodyPassedThroughUnrendered = {
+    expr = devArgs.body;
+    expected = "# Intro for @env.id@";
   };
 
-  # ---------- channel-level manifest transforms ----------
+  # ---------- environment transforms ----------
 
-  testMkTutorialDevNameLifted = {
+  # The name defaults to the builder's `name`.
+  testMkTutorialDevName = {
     expr = devManifest.name;
-    expected = "lb-101.dev";
+    expected = "lb-101-dev";
   };
 
-  testMkTutorialLiveNameLifted = {
+  testMkTutorialLiveName = {
     expr = liveManifest.name;
     expected = "lb-101";
   };
 
   testMkTutorialDevTitlePrefixed = {
     expr = devManifest.title;
-    expected = "DEV: Load Balancing 101";
+    expected = "[DEV] Load Balancing 101";
   };
 
   testMkTutorialLiveTitleUnchanged = {
@@ -92,27 +96,43 @@ in
     expected = "Load Balancing 101";
   };
 
-  testMkTutorialChannelsStripped = {
-    expr = devManifest ? channels;
+  # accessControl is not in a tutorial's files, public or not.
+  testMkTutorialNoAccessControl = {
+    expr = (liveManifest ? accessControl) || (liveManifest ? public) || (devManifest ? accessControl);
     expected = false;
   };
 
-  # accessControl is playground-only, not injected for content kinds.
-  testMkTutorialNoAccessControl = {
-    expr = (liveManifest ? accessControl) || (devManifest ? accessControl);
+  # ---------- caller postResolve hook ----------
+
+  testMkTutorialCallerPostResolveSeesEnv = {
+    expr = hookedArgs.manifest._hookEnv;
+    expected = {
+      id = "dev";
+      isLive = false;
+    };
+  };
+
+  # The hook runs on the manifest as published in the environment.
+  testMkTutorialCallerPostResolveSeesDerivedName = {
+    expr = hookedArgs.manifest._sawName;
+    expected = "lb-101-dev";
+  };
+
+  # The hook is the builder's, not the core builder's.
+  testMkTutorialPostResolveNotForwarded = {
+    expr = hookedArgs ? postResolve;
     expected = false;
   };
 
   # ---------- error cases ----------
 
-  testMkTutorialMissingChannelsThrows = {
+  testMkTutorialRejectsBadName = {
     expr =
       (builtins.tryEval (
         builtins.deepSeq (contentR.mkTutorial {
           name = "t";
-          manifest = {
-            title = "x";
-          };
+          env = dev;
+          manifest = authored;
         }) null
       )).success;
     expected = false;

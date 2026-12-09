@@ -1,7 +1,7 @@
 A minimal challenge that exercises the verifier's content check: write
 the marker string `Niximiuz` into a file the verifier reads.
 
-You are on the **`{{ .Channel }}`** channel.
+You are on the **`@env.id@`** environment.
 
 ::simple-task
 ---

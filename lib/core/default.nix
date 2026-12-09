@@ -1,7 +1,7 @@
 # Core library primitives. Also bundles the content-authoring layer as
 # the `content` attribute for convenience; use `removeAttrs ... [ "content" ]`
 # to get the pure-core surface.
-# Usage: import ./nix/niximiuz/lib/core { inherit pkgs; }
+# Usage: import ./lib/core { inherit pkgs; }
 { pkgs }:
 let
   discover = import ./discover.nix;
@@ -51,6 +51,7 @@ let
       inherit (utils)
         buildTime
         readBlock
+        extractBlock
         toBuildArgs
         ;
       resolve = {

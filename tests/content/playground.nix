@@ -20,195 +20,183 @@ let
     core = recordingCore;
   };
 
-  # Stub labx rendering to hand the source tree through unchanged. This
-  # lets us exercise orchestrating-mode README fallback behavior without
-  # realizing the actual labx derivation in unit tests.
-  contentOrchestrating =
-    let
-      real = import ../../lib/content {
-        pkgs = mockPkgs;
-        core = recordingCore;
-      };
-      stub = real // {
-        renderWithLabx = { source, ... }: source;
-      };
-      playgroundBuilder = import ../../lib/content/builders/playground.nix {
-        pkgs = mockPkgs;
-        core = recordingCore;
-        content = stub;
-      };
-    in
-    stub
-    // {
-      inherit (playgroundBuilder) mkPlayground;
-    };
-
-  authored = {
-    name = "";
-    title = "Etcd";
-    description = "A key-value store.";
-    channels = {
-      live = {
-        name = "etcd-io-d6418264";
-        public = true;
-      };
-      dev = {
-        name = "etcd-io-d6418264.dev";
-      };
-    };
-    playground = {
-      machines = [
-        {
-          name = "etcd";
-          drives = [
-            { source = "oci://ghcr.io/.../etcd:__CHANNEL__"; }
-          ];
-        }
-      ];
-    };
-  };
-
-  built = contentR.mkPlayground {
-    name = "etcd";
-    manifest = authored;
-  };
-
-  devManifest = built.dev._mockMkPlaygroundArgs.manifest;
-  liveManifest = built.live._mockMkPlaygroundArgs.manifest;
-
-  # Caller-supplied postResolve: stamps a marker on the manifest, and
-  # reads a field the library wrote (access-control) to prove it runs
-  # AFTER the library's own postResolve.
-  hookBuilt = contentR.mkPlayground {
-    name = "hook";
-    manifest = authored;
-    postResolve =
-      _channelConfig: resolved:
-      resolved
-      // {
-        playground = resolved.playground // {
-          _hookMarker = true;
-          _sawAccessControl = resolved.playground ? accessControl;
-        };
-      };
-  };
-  hookLive = hookBuilt.live._mockMkPlaygroundArgs.manifest.playground;
-
-  sourceFixture = ../fixtures/content/playgrounds/etcd;
-
-  orchestratedReadmeFallback = contentOrchestrating.mkPlayground {
-    name = "etcd";
-    source = sourceFixture;
-    loadManifest =
-      channel:
-      import (sourceFixture + "/manifest.nix") {
-        name = "etcd";
-        inherit channel;
-      };
-  };
-
-  orchestratedExplicitMarkdown = contentOrchestrating.mkPlayground {
-    name = "etcd";
-    source = sourceFixture;
-    loadManifest =
-      channel:
-      (import (sourceFixture + "/manifest.nix") {
-        name = "etcd";
-        inherit channel;
-      })
-      // {
-        markdown = "from manifest";
-      };
-  };
-in
-{
-  # ---------- return shape ----------
-
-  testMkPlaygroundReturnsAttrsetKeyedByChannel = {
-    expr = builtins.sort builtins.lessThan (builtins.attrNames built);
-    expected = [
-      "dev"
-      "live"
-    ];
-  };
-
-  testMkPlaygroundEachEntryIsABuilderCall = {
-    expr = built.dev._kind;
-    expected = "recorded-mkPlayground";
-  };
-
-  # ---------- passthrough to core ----------
-
-  # `name` param flows through unchanged to each core call.
-  testMkPlaygroundNamePassedThrough = {
-    expr = built.dev._mockMkPlaygroundArgs.name;
-    expected = "etcd";
-  };
-
-  # ---------- channel-level transforms applied to manifest ----------
-
-  testMkPlaygroundDevNameLifted = {
-    expr = devManifest.name;
-    expected = "etcd-io-d6418264.dev";
-  };
-
-  testMkPlaygroundLiveNameLifted = {
-    expr = liveManifest.name;
-    expected = "etcd-io-d6418264";
-  };
-
-  testMkPlaygroundDevTitlePrefixed = {
-    expr = devManifest.title;
-    expected = "DEV: Etcd";
-  };
-
-  testMkPlaygroundLiveTitleUnchanged = {
-    expr = liveManifest.title;
-    expected = "Etcd";
-  };
-
-  testMkPlaygroundChannelsStripped = {
-    expr = devManifest ? channels;
-    expected = false;
-  };
-
-  testMkPlaygroundSubstitutesInMachines = {
-    expr = (builtins.head devManifest.playground.machines).drives;
-    expected = [ { source = "oci://ghcr.io/.../etcd:dev"; } ];
-  };
-
-  # ---------- accessControl ----------
-
-  # live is public → playground.accessControl = anyone.
-  testMkPlaygroundLivePublicHasAccessControl = {
-    expr = liveManifest.playground.accessControl;
-    expected = {
-      canList = [ "anyone" ];
+  live = content.mkEnvironment { id = "live"; };
+  dev = content.mkEnvironment { id = "dev"; };
+  preview = content.mkEnvironment {
+    id = "pr-6";
+    accessControl = {
+      canList = [ "owner" ];
       canRead = [ "anyone" ];
       canStart = [ "anyone" ];
     };
   };
 
-  # dev is NOT public, and manifest doesn't set accessControl
-  # → defaults to owner.
+  authored = {
+    name = "etcd-io";
+    title = "Etcd Playground";
+    description = "A key-value store.";
+    public = true;
+    playground = {
+      machines = [
+        {
+          name = "etcd";
+          drives = [ { source = "oci://ghcr.io/example/etcd:0123abcd"; } ];
+        }
+      ];
+    };
+  };
+
+  build =
+    env:
+    contentR.mkPlayground {
+      name = "etcd";
+      inherit env;
+      manifest = authored;
+    };
+
+  devArgs = (build dev)._mockMkPlaygroundArgs;
+  devManifest = devArgs.manifest;
+  liveManifest = (build live)._mockMkPlaygroundArgs.manifest;
+  previewManifest = (build preview)._mockMkPlaygroundArgs.manifest;
+
+  # Caller-supplied postResolve: stamps a marker on the manifest, and
+  # reads a field the library wrote (access-control) to prove it runs
+  # AFTER the library's own placement.
+  hookLive =
+    (contentR.mkPlayground {
+      name = "hook";
+      env = live;
+      manifest = authored;
+      postResolve =
+        env: resolved:
+        resolved
+        // {
+          playground = resolved.playground // {
+            _hookEnv = env;
+            _sawAccessControl = resolved.playground ? accessControl;
+          };
+        };
+    })._mockMkPlaygroundArgs.manifest.playground;
+
+  sourceFixture = ../fixtures/content/playgrounds/etcd;
+  sourceManifest = import (sourceFixture + "/manifest.nix") {
+    name = "etcd";
+    env = content.environment.view dev;
+  };
+
+  orchestratedReadmeFallback = contentR.mkPlayground {
+    name = "etcd";
+    env = dev;
+    source = sourceFixture;
+    manifest = sourceManifest;
+  };
+
+  orchestratedExplicitMarkdown = contentR.mkPlayground {
+    name = "etcd";
+    env = dev;
+    source = sourceFixture;
+    manifest = sourceManifest // {
+      markdown = "from manifest";
+    };
+  };
+in
+{
+  # ---------- return shape ----------
+
+  testMkPlaygroundIsABuilderCall = {
+    expr = (build dev)._kind;
+    expected = "recorded-mkPlayground";
+  };
+
+  # `name` param flows through unchanged to the core call.
+  testMkPlaygroundNamePassedThrough = {
+    expr = devArgs.name;
+    expected = "etcd";
+  };
+
+  # ---------- environment transforms ----------
+
+  testMkPlaygroundDevName = {
+    expr = devManifest.name;
+    expected = "etcd-io-dev";
+  };
+
+  testMkPlaygroundLiveName = {
+    expr = liveManifest.name;
+    expected = "etcd-io";
+  };
+
+  testMkPlaygroundPreviewName = {
+    expr = previewManifest.name;
+    expected = "etcd-io-pr-6";
+  };
+
+  testMkPlaygroundDevTitlePrefixed = {
+    expr = devManifest.title;
+    expected = "[DEV] Etcd Playground";
+  };
+
+  testMkPlaygroundLiveTitleUnchanged = {
+    expr = liveManifest.title;
+    expected = "Etcd Playground";
+  };
+
+  testMkPlaygroundPublicStripped = {
+    expr = liveManifest ? public;
+    expected = false;
+  };
+
+  testMkPlaygroundMachinesUntouched = {
+    expr = devManifest.playground.machines;
+    expected = authored.playground.machines;
+  };
+
+  # ---------- accessControl ----------
+
+  # live and public → anyone.
+  testMkPlaygroundLivePublicHasAccessControl = {
+    expr = liveManifest.playground.accessControl;
+    expected = content.publicAccessControl;
+  };
+
+  # dev ignores `public`; nothing authored → owner.
   testMkPlaygroundDevDefaultsToOwner = {
     expr = devManifest.playground.accessControl;
+    expected = content.defaultAccessControl;
+  };
+
+  # The authored one wins outside live...
+  testMkPlaygroundDevKeepsAuthoredAccessControl = {
+    expr =
+      (contentR.mkPlayground {
+        name = "etcd";
+        env = dev;
+        manifest = authored // {
+          playground.accessControl.canList = [ "x" ];
+        };
+      })._mockMkPlaygroundArgs.manifest.playground.accessControl;
     expected = {
-      canList = [ "owner" ];
-      canRead = [ "owner" ];
-      canStart = [ "owner" ];
+      canList = [ "x" ];
     };
+  };
+
+  # ... and the environment's wins over everything.
+  testMkPlaygroundPreviewAccessControl = {
+    expr = previewManifest.playground.accessControl;
+    expected = preview.accessControl;
   };
 
   # ---------- caller postResolve hook ----------
 
-  testMkPlaygroundCallerPostResolveRuns = {
-    expr = hookLive._hookMarker or false;
-    expected = true;
+  testMkPlaygroundCallerPostResolveSeesEnv = {
+    expr = hookLive._hookEnv;
+    expected = {
+      id = "live";
+      isLive = true;
+    };
   };
 
-  # Library's access-control postResolve must run BEFORE the caller's,
-  # so the caller sees a manifest that already has accessControl.
+  # The library's access-control placement runs BEFORE the caller's hook.
   testMkPlaygroundCallerPostResolveComposesAfterLib = {
     expr = hookLive._sawAccessControl;
     expected = true;
@@ -217,22 +205,23 @@ in
   # ---------- README fallback precedence ----------
 
   testMkPlaygroundOrchestratingFallsBackToReadmeMarkdown = {
-    expr = orchestratedReadmeFallback.dev._mockMkPlaygroundArgs.manifest.markdown;
-    expected = builtins.readFile (sourceFixture + "/README.md");
+    expr = orchestratedReadmeFallback._mockMkPlaygroundArgs.manifest.markdown;
+    expected = "# Etcd on dev\n";
   };
 
   testMkPlaygroundExplicitMarkdownBeatsReadmeFallback = {
-    expr = orchestratedExplicitMarkdown.dev._mockMkPlaygroundArgs.manifest.markdown;
+    expr = orchestratedExplicitMarkdown._mockMkPlaygroundArgs.manifest.markdown;
     expected = "from manifest";
   };
 
   # ---------- error cases ----------
 
-  testMkPlaygroundMissingChannelsThrows = {
+  testMkPlaygroundRejectsShortTitle = {
     expr =
       (builtins.tryEval (
         builtins.deepSeq (contentR.mkPlayground {
           name = "etcd";
+          env = dev;
           manifest = {
             title = "x";
             playground = { };

@@ -1,9 +1,9 @@
 # Inspecting the output
 
-Build this course for the current channel:
+Build this course for the current environment:
 
 ```bash
-nix build .#course-niximiuz-modular-example-{{ .Channel }}
+nix build .#course-niximiuz-modular-example-@env.id@
 ```
 
 Before any lessons you add, the output looks like this:

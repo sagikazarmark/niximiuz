@@ -3,6 +3,7 @@ let
   inherit (core.lib) readBlock;
   install = ../fixtures/utils/install.sh;
   unterminated = ../fixtures/utils/unterminated.sh;
+  nested = ../fixtures/utils/nested.sh;
 in
 {
   # Extracts the content between @block:install and @endblock.
@@ -19,6 +20,24 @@ in
     expr = readBlock install "cleanup";
     expected = ''
       rm -rf /tmp/work
+    '';
+  };
+
+  # Blocks nest: other blocks' markers are dropped, and only the
+  # requested block's end marker (or a bare @endblock) closes it.
+  testReadBlockOuterDropsNestedMarkers = {
+    expr = readBlock nested "outer";
+    expected = ''
+      one
+      two
+      three
+    '';
+  };
+
+  testReadBlockInnerClosedByNamedEnd = {
+    expr = readBlock nested "inner";
+    expected = ''
+      two
     '';
   };
 

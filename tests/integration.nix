@@ -63,12 +63,14 @@ let
       "01-module" = {
         manifest = {
           kind = "module";
+          description = "A module.";
           title = "Mod";
         };
         children = {
           "01-lesson" = {
             manifest = {
               kind = "lesson";
+              description = "A lesson.";
               title = "Lesson";
             };
             contentFiles = {

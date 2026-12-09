@@ -47,6 +47,10 @@ let
           throw "mkCourse: ${label}: courses nest at most ${toString maxDepth} levels (course → module → lesson)"
         else if !isRoot && node ? body then
           throw "mkCourse: ${label}: body is not supported below the course root (00-index.md is header-only); put the text in a numbered page via contentFiles, e.g. \"01-overview.md\""
+        else if !isRoot && !(builtins.isString (node.manifest.description or null)) then
+          throw "mkCourse: ${label}: a ${
+            node.manifest.kind or "module or lesson"
+          } needs a description: the platform rejects one without"
         else
           node;
 
@@ -113,7 +117,8 @@ in
   #   $out/<file>: from `rootFiles`
   #
   # Children recursively accept { manifest, static?, contentFiles?,
-  # children? }; each child subtree emits 00-index.md in its directory.
+  # children? }; each child subtree emits 00-index.md in its directory,
+  # and its manifest needs a description (the platform's requirement).
   # That file is header-only (the platform shows no text there), so
   # children take no `body`: page text goes in numbered contentFiles
   # ("01-overview.md", ...). At most two levels: module → lesson. A

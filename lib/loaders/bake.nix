@@ -1,6 +1,6 @@
 # Repo-level bake primitives. Unopinionated wrapping of nix-docker-bake:
-# module discovery, sibling vars.nix overrides, scope building, per-
-# channel bake-file collection. No dependency on the content layer.
+# module discovery, sibling vars.nix overrides, scope building, bake-file
+# collection. No dependency on the content layer.
 let
   # discoverBakeModules: walk a directory for subdirs containing bake.nix.
   # Returns { <dirname> = <path-to-bake.nix>; ... }. Compose multiple roots
@@ -58,29 +58,10 @@ let
     in
     baseScope // appliedModules // { modules = appliedModules; };
 
-  # collectBakeFiles: for every module, for every channel, materialize a
-  # bake-file derivation. `scopeFor channel` is a caller-supplied function
-  # that returns the scope for a given channel (typically a closure over
-  # channel-aware `moduleArgs` / `lib` that calls `mkScope`).
-  #
-  # Parallels the content collectors: produces
-  # `{ <module> = { <channel> = <file>; ... }; ... }`.
+  # collectBakeFiles: materialize a bake-file derivation for every module
+  # of a scope (from `mkScope`). Produces `{ <module> = <file>; ... }`.
   collectBakeFiles =
-    {
-      bake,
-      modules,
-      channels,
-      scopeFor,
-    }:
-    builtins.mapAttrs (
-      moduleName: _:
-      builtins.listToAttrs (
-        map (channel: {
-          name = channel;
-          value = bake.mkBakeFile (scopeFor channel).modules.${moduleName};
-        }) channels
-      )
-    ) modules;
+    { bake, scope }: builtins.mapAttrs (_name: module: bake.mkBakeFile module) scope.modules;
 in
 {
   inherit

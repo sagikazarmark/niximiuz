@@ -1,25 +1,21 @@
 # Content-authoring layer on top of core. Takes { pkgs, core } and
-# exposes channel helpers, labx integration, and builders that handle
-# the full authoring→core translation (static mode or labx-orchestrating
-# mode).
+# exposes environments, markdown templating, and builders that handle
+# the full authoring→core translation (static mode, or orchestrating mode
+# that renders a source directory) for one environment at a time.
 { pkgs, core }:
 let
-  channel = import ./channel.nix { inherit (pkgs) lib; };
-  labx = import ./labx.nix { inherit pkgs core; };
+  environment = import ./environment.nix { inherit (pkgs) lib; };
+  template = import ./template.nix {
+    inherit (pkgs) lib;
+    inherit (core.lib) extractBlock;
+  };
 
-  # Assemble the content self-attrset so builders can reference channel
-  # helpers + labx via `content.*` (same surface downstream consumers see).
+  # Assemble the content self-attrset so builders can reference
+  # environment helpers + templating via `content.*` (same surface
+  # downstream consumers see).
   content = {
-    inherit (channel)
-      substituteChannel
-      prefixTitle
-      resolveChannelFields
-      publicAccessControl
-      defaultAccessControl
-      isChannelPublic
-      mkChanneledContent
-      ;
-    inherit (labx) renderWithLabx;
+    inherit environment template;
+    inherit (environment) mkEnvironment publicAccessControl defaultAccessControl;
   };
 
   builderDeps = {
@@ -35,9 +31,10 @@ let
 in
 content
 // {
-  # Content builders, one entry point per kind. Static mode when the
-  # caller supplies `manifest` (or loadManifest); orchestrating mode
-  # (labx + body derivation) when the caller supplies `source`.
+  # Content builders, one entry point per kind. Each builds one entry for
+  # one environment (`env`, from mkEnvironment). Static mode when the
+  # caller supplies the parts (body, ...); orchestrating mode (pages
+  # rendered from the source directory) when the caller supplies `source`.
   inherit (playground) mkPlayground;
   inherit (tutorial) mkTutorial;
   inherit (challenge) mkChallenge;

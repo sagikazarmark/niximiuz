@@ -24,8 +24,8 @@ only lessons. Directory names set the order.
 
 Modules have no text of their own. A module's `manifest.nix` gives it a
 title and a description; anything longer belongs in a lesson. This lesson
-lives in the **{{ .Module.Title }}** module, and labx makes the module's
-manifest available to its pages for exactly this kind of reference.
+lives in the **@module.title@** module: a lesson's pages can read the
+module's manifest for exactly this kind of reference.
 
 ## Try it
 

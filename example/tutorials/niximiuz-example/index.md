@@ -1,10 +1,10 @@
 This tutorial ships with the `niximiuz` example flake and exists to
-exercise the full content pipeline: `manifest.nix`, body markdown, labx
-template rendering, per-channel output, and integration testing via
+exercise the full content pipeline: `manifest.nix`, body markdown,
+template rendering, per-environment output, and integration testing via
 `labctl`.
 
-You are on the **`{{ .Channel }}`** channel, threaded through labx by
-the pipeline before this body was rendered.
+You are on the **`@env.id@`** environment, filled in by the pipeline when it
+rendered this body. Your playground is `{% nameOf "playground" "niximiuz-example" %}`.
 
 ## The task
 
@@ -27,6 +27,6 @@ Marker file created.
 ::
 
 Once the task passes, you have confirmed the full round trip works:
-`manifest.nix` evaluated, labx rendered this body with your channel and
-registry variables, `labctl` pushed the result, and the verifier ran on
+`manifest.nix` evaluated, the pipeline rendered this body for your
+environment, `labctl` pushed the result, and the verifier ran on
 the playground machine the manifest references.
