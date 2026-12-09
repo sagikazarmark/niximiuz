@@ -82,6 +82,16 @@ imports:
   - niximiuz/devenv
 ```
 
+```nix
+# devenv.nix
+{ pkgs, ... }:
+{
+  niximiuz.enable = true;
+  # Optional: publish with another labctl.
+  # niximiuz.labctl.package = pkgs.labctl;
+}
+```
+
 ### Composing the pipeline yourself
 
 For arguments that depend on `pkgs`, other outputs or another naming

@@ -7,5 +7,5 @@ inputs:
     url: path:..
     flake: false
 imports:
-  # The recipes' tools, the same as the flake's dev shell.
+  # The niximiuz module: devenv.nix enables it.
   - niximiuz/devenv
