@@ -16,8 +16,10 @@ defaults:
     working-directory: example
 
 jobs:
+  # Not on close: cleanup goes through every entry, changed or not.
   detect:
     name: Detect changes
+    if: github.event.action != 'closed'
     runs-on: ubuntu-latest
 
     outputs:
@@ -67,7 +69,7 @@ jobs:
     name: Build ${{ matrix.kind }}/${{ matrix.name }}
     runs-on: ubuntu-latest
     needs: detect
-    if: github.event.action != 'closed' && needs.detect.outputs.preview != 'true' && needs.detect.outputs.matrix != '[]'
+    if: needs.detect.outputs.preview != 'true' && needs.detect.outputs.matrix != '[]'
     timeout-minutes: 60
 
     strategy:
@@ -101,7 +103,7 @@ jobs:
   preview:
     name: Preview ${{ matrix.kind }}/${{ matrix.name }}
     needs: detect
-    if: github.event.action != 'closed' && needs.detect.outputs.preview == 'true' && needs.detect.outputs.matrix != '[]'
+    if: needs.detect.outputs.preview == 'true' && needs.detect.outputs.matrix != '[]'
     runs-on: ubuntu-latest
     timeout-minutes: 60
 
@@ -184,7 +186,7 @@ jobs:
     name: Comment
     runs-on: ubuntu-latest
     needs: [detect, preview]
-    if: always() && github.event.action != 'closed' && needs.detect.result == 'success' && needs.detect.outputs.preview == 'true' && needs.detect.outputs.matrix != '[]'
+    if: always() && needs.detect.result == 'success' && needs.detect.outputs.preview == 'true' && needs.detect.outputs.matrix != '[]'
 
     permissions:
       pull-requests: write
@@ -247,18 +249,18 @@ jobs:
             gh api -X POST "repos/$REPO/issues/$PR/comments" -F body=@body.md > /dev/null
           fi
 
+  # Removes the preview of every entry, not only of those the PR changes
+  # now: an entry changed earlier in the PR (then reverted, or since
+  # changed on main) has a preview too. Entries without one are skipped.
   cleanup:
-    name: Remove preview ${{ matrix.kind }}/${{ matrix.name }}
+    name: Remove previews
     runs-on: ubuntu-latest
-    needs: detect
-    if: github.event.action == 'closed' && needs.detect.outputs.preview == 'true' && needs.detect.outputs.matrix != '[]'
+    if: >-
+      github.event.action == 'closed'
+      && github.event.pull_request.head.repo.full_name == github.repository
+      && github.event.pull_request.user.login != 'dependabot[bot]'
 
     environment: preview
-
-    strategy:
-      fail-fast: false
-      matrix:
-        include: ${{ fromJSON(needs.detect.outputs.matrix) }}
 
     steps:
       - name: Checkout repository
@@ -273,14 +275,30 @@ jobs:
         with:
           build-shell: false
 
-      - name: Remove preview
+      - name: Remove previews
         env:
-          KIND: ${{ matrix.kind }}
-          NAME: ${{ matrix.name }}
           PREVIEW_ID: pr-${{ github.event.pull_request.number }}
           IXIMIUZ_SESSION_ID: ${{ secrets.IXIMIUZ_SESSION_ID }}
           IXIMIUZ_ACCESS_TOKEN: ${{ secrets.IXIMIUZ_ACCESS_TOKEN }}
-        run: devenv shell just unpreview "$KIND" "$NAME" "$PREVIEW_ID"
+        run: |
+          set -o pipefail
+
+          # An empty base lists every entry.
+          entries=$(devenv shell just changed "" HEAD | tail -n 1)
+          if ! jq -e 'type == "array"' <<<"$entries" > /dev/null; then
+            echo "::error::Listing the entries did not return a JSON array"
+            exit 1
+          fi
+
+          failed=0
+          while IFS=$'\t' read -r kind name; do
+            # Not the loop's stdin: that holds the remaining entries.
+            if ! devenv shell just unpreview "$kind" "$name" "$PREVIEW_ID" < /dev/null; then
+              echo "::error::Could not remove the preview of $kind/$name"
+              failed=1
+            fi
+          done < <(jq -r '.[] | [.kind, .name] | @tsv' <<<"$entries")
+          exit "$failed"
 
   # Single required status check: matrix job names change from PR to PR.
   ok:

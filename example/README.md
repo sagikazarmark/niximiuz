@@ -166,8 +166,9 @@ Three GitHub workflows release the example content:
   Anyone with the link can open it, but it stays out of listings. Entries
   changed in the same PR refer to each other's previews (a tutorial to
   its playground's, say); references to anything else go to staging.
-  A comment on the PR links to every preview, and closing the PR removes
-  them (`just unpreview`). PRs from forks and from Dependabot get no
+  A comment on the PR links to every preview. Closing the PR removes the
+  preview of every entry that has one (`just unpreview`), including
+  entries the PR changed at some point but no longer does. PRs from forks and from Dependabot get no
   secrets: they build content and images (`just check`) and push nothing.
   "Example preview checks" sums up the matrix as a single status check.
 - **Example release** (`.github/workflows/example-release.yaml`): on a push
