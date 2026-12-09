@@ -75,12 +75,12 @@
         _name: _path: _env:
         { },
 
-      # Per-kind post-resolve hooks (env: resolved: resolved, `env` being
-      # { id, isLive }). Run AFTER the library's built-in transforms (e.g.
-      # access-control injection on playgrounds). Use these to layer
-      # repo-specific defaults like drive-size budgets without forking the
-      # content builders. Currently wired for `playgrounds`; other kinds
-      # accept the knob but no-op today.
+      # Per-kind post-resolve hooks, keyed by plural kind
+      # ({ playgrounds = env: resolved: resolved; courses = ...; }, `env`
+      # being { id, isLive }). Each runs on the resolved manifest AFTER the
+      # library's own transforms (environment name and title, access
+      # control). Use these to layer repo-specific defaults like drive-size
+      # budgets without forking the content builders.
       extraPostResolve ? { },
     }:
     let
@@ -196,9 +196,7 @@
       kinds = {
         playground = {
           dir = playgroundsDir;
-          build =
-            args:
-            content.mkPlayground (args // { postResolve = extraPostResolve.playgrounds or noopPostResolve; });
+          build = content.mkPlayground;
         };
         tutorial = {
           dir = tutorialsDir;
@@ -222,7 +220,21 @@
         };
       };
 
-      noopPostResolve = _env: resolved: resolved;
+      pluralKinds = map (k: "${k}s") (builtins.attrNames kinds);
+
+      unknownPostResolve = builtins.filter (k: !(builtins.elem k pluralKinds)) (
+        builtins.attrNames extraPostResolve
+      );
+
+      # A kind's builder with its extraPostResolve hook, if any.
+      buildWithHook =
+        kind: k:
+        if unknownPostResolve != [ ] then
+          throw "mkContentPipeline: extraPostResolve has no kind ${lib.concatStringsSep ", " unknownPostResolve} (have: ${lib.concatStringsSep ", " pluralKinds})"
+        else if extraPostResolve ? "${kind}s" then
+          args: k.build (args // { postResolve = extraPostResolve."${kind}s"; })
+        else
+          k.build;
 
       entryPaths = builtins.mapAttrs (_: k: loaders.content.discoverManifests core k.dir) kinds;
 
@@ -246,6 +258,7 @@
 
       manifestArgs = loaders.content.mkManifestArgs {
         inherit pkgs bakeScope;
+        viewEnv = env.view;
         libFor = manifestLibFor;
         extras = extraManifestArgs;
       };
@@ -272,7 +285,7 @@
       };
 
       collectors = loaders.content.mkCollectors {
-        perKind = builtins.mapAttrs (_: k: k.build) kinds;
+        perKind = builtins.mapAttrs buildWithHook kinds;
         inherit core manifestArgs templateFunctions;
         templateDirs = loaders.content.mkTemplateDirs { globals = [ templatesDir ]; };
         data = data { inherit bakeScope; };

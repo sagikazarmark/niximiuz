@@ -49,7 +49,6 @@ let
   fileNames = namesWhere (t: t != "directory");
 
   isDirAt = p: builtins.pathExists p && builtins.readFileType p == "directory";
-  optionalDir = p: if isDirAt p then p else null;
 
   # A node's static/ as a path inside the course's own store copy rather
   # than a store path of its own, so relative symlinks into the rest of the
@@ -140,50 +139,35 @@ let
 
   # Top-level accessControl, when the environment gives one (playgrounds
   # nest it under manifest.playground instead).
-  withAccessControl =
+  placeAccessControl =
     accessControl: resolved:
     if accessControl != null then resolved // { inherit accessControl; } else resolved;
-in
-{
-  mkCourse =
-    args@{
+
+  # builderArgs for orchestrating mode: the course tree read from `source`.
+  # Besides the common args, takes `nodeManifestArgs`: the args for module
+  # and lesson manifest.nix functions (the collector passes the same args
+  # the course's own manifest.nix gets).
+  sourceArgs =
+    {
       name,
       env,
-      manifest,
-      children ? { },
-      rootFiles ? null,
-      # Orchestrating-mode args.
-      source ? null,
-      templateDirs ? [ ],
-      templateFunctions ? { },
-      data ? { },
-      # Args for module/lesson manifest.nix functions (the collector passes
-      # the same args the course's own manifest.nix gets).
-      nodeManifestArgs ? {
-        inherit name;
-        env = content.environment.view env;
-      },
+      source,
+      templateDirs,
+      templateFunctions,
+      data,
+      resolved,
+      staticDir,
+      args,
       ...
     }:
     let
-      restArgs = builtins.removeAttrs args common.builderOnlyArgs;
-
       fail = msg: throw "content.mkCourse ${name}: ${msg}";
 
-      r = common.resolve {
-        kind = "Course";
-        inherit name env manifest;
-      };
-      resolved = withAccessControl r.accessControl r.manifest;
-
-      # ---------- static mode ----------
-
-      staticArgs = restArgs // {
-        inherit name children;
-        manifest = resolved;
-      };
-
-      # ---------- orchestrating mode ----------
+      nodeManifestArgs =
+        args.nodeManifestArgs or {
+          inherit name;
+          env = content.environment.view env;
+        };
 
       tree = discoverCourse fail source;
       treeNodes = flattenTree tree;
@@ -267,22 +251,26 @@ in
             children = toCoreNodes childModuleVars node.children;
           }
         ) nodes;
-
-      sourceArgs = common.applyRootFiles "content.mkCourse.rootFiles" {
-        inherit name;
-        # Like other kinds: the slug goes to .content-name, not the header.
-        manifest = builtins.removeAttrs resolved [ "name" ];
-        body =
-          if builtins.pathExists (source + "/index.md") then
-            renderIn source coursePartials (baseVars // { manifest = baseVars.course; }) (source + "/index.md")
-          else
-            "";
-        static = optionalDir (source + "/static");
-        children = toCoreNodes { } tree;
-        rootFiles = {
-          ".content-name" = pkgs.writeText "content-name" resolved.name;
-        };
-      } rootFiles;
     in
-    core.mkCourse (if source == null then staticArgs else sourceArgs);
+    {
+      inherit name;
+      # Like other kinds: the slug goes to .content-name, not the header.
+      manifest = builtins.removeAttrs resolved [ "name" ];
+      body =
+        if builtins.pathExists (source + "/index.md") then
+          renderIn source coursePartials (baseVars // { manifest = baseVars.course; }) (source + "/index.md")
+        else
+          "";
+      static = staticDir;
+      children = toCoreNodes { } tree;
+      rootFiles = common.contentNameFile resolved.name;
+    };
+in
+{
+  mkCourse = common.mkBuilder {
+    kind = "course";
+    coreBuilder = core.mkCourse;
+    inherit placeAccessControl;
+    builderArgs = sourceArgs;
+  };
 }

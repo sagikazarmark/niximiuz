@@ -37,6 +37,22 @@ let
   devArgs = (build dev)._mockMkTutorialArgs;
   devManifest = devArgs.manifest;
   liveManifest = (build live)._mockMkTutorialArgs.manifest;
+
+  # Caller-supplied postResolve: records what it saw.
+  hookedArgs =
+    (contentR.mkTutorial {
+      name = "lb-101";
+      env = dev;
+      manifest = authored;
+      body = "";
+      postResolve =
+        env: resolved:
+        resolved
+        // {
+          _hookEnv = env;
+          _sawName = resolved.name;
+        };
+    })._mockMkTutorialArgs;
 in
 {
   testMkTutorialIsABuilderCall = {
@@ -83,6 +99,28 @@ in
   # accessControl is not in a tutorial's files, public or not.
   testMkTutorialNoAccessControl = {
     expr = (liveManifest ? accessControl) || (liveManifest ? public) || (devManifest ? accessControl);
+    expected = false;
+  };
+
+  # ---------- caller postResolve hook ----------
+
+  testMkTutorialCallerPostResolveSeesEnv = {
+    expr = hookedArgs.manifest._hookEnv;
+    expected = {
+      id = "dev";
+      isLive = false;
+    };
+  };
+
+  # The hook runs on the manifest as published in the environment.
+  testMkTutorialCallerPostResolveSeesDerivedName = {
+    expr = hookedArgs.manifest._sawName;
+    expected = "lb-101-dev";
+  };
+
+  # The hook is the builder's, not the core builder's.
+  testMkTutorialPostResolveNotForwarded = {
+    expr = hookedArgs ? postResolve;
     expected = false;
   };
 

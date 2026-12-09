@@ -8,6 +8,7 @@ let
 
   manifestArgs = loaders.content.mkManifestArgs {
     pkgs = mockPkgs;
+    viewEnv = core.content.environment.view;
     libFor = _name: _path: env: {
       inherit (core) hashedCover;
       custom = "helper for ${env.id}";

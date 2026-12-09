@@ -138,7 +138,7 @@ mkContentPipeline {
   extraBakeLibExtensions  = _final: _prev: {};
   extraManifestLibExtensions = _name: _path: _env: _final: _prev: {}; # repo-specific manifest helpers under `lib`
   extraManifestArgs       = _name: _path: _env: {};                  # repo-specific manifest fields
-  extraPostResolve        = { playgrounds = env: resolved: resolved; }; # repo-specific playground defaults
+  extraPostResolve        = { playgrounds = env: resolved: resolved; }; # per-kind manifest defaults, any of playgrounds, tutorials, ... vendors
 }
 ```
 

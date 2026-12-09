@@ -230,7 +230,7 @@ in
     expected = true;
   };
 
-  # ---------- unindent (labx's unindentSmart) ----------
+  # ---------- unindent ----------
 
   testTemplateUnindentKeepsRelativeIndent = {
     expr = template.unindent "    a\n      b\n\n    c";

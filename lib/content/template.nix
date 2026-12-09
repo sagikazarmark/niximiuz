@@ -264,8 +264,8 @@ let
     else
       lib.concatStringsSep "\n" (lib.sublist (from - 1) (to - from + 1) lines);
 
-  # unindentSmart from labx: strip the smallest run of leading spaces
-  # shared by the non-blank lines.
+  # unindent: strip the smallest run of leading spaces shared by the
+  # non-blank lines.
   unindent =
     s:
     let

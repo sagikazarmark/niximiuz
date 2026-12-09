@@ -21,14 +21,15 @@ let
   # entry's `manifest.nix`. Returns a generic set (name, env, pkgs, lib);
   # when a `bakeScope` is supplied, additionally injects the per-name
   # bake-module targets and exposes `bakeScope` itself. `env` is an
-  # environment (content.mkEnvironment); manifests see its view
-  # ({ id, isLive }), while `libFor` and `extras` get the environment
-  # itself. Consumers layer additional fields via `extras name path env`;
+  # environment (content.mkEnvironment); manifests see `viewEnv env`
+  # (content.environment.view: { id, isLive }), while `libFor` and
+  # `extras` get the environment itself. Consumers layer additional fields via `extras name path env`;
   # `libFor` computes the helper namespace separately so helper injection
   # doesn't need to piggyback on the generic extra-args hook.
   mkManifestArgs =
     {
       pkgs,
+      viewEnv,
       bakeScope ? null,
       libFor ?
         _name: _path: _env:
@@ -40,9 +41,7 @@ let
     name: path: env:
     {
       inherit name pkgs;
-      env = {
-        inherit (env) id isLive;
-      };
+      env = viewEnv env;
       lib = libFor name path env;
     }
     // (

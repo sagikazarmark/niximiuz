@@ -1,7 +1,8 @@
 # Playground content builder. Places access control in the manifest
-# before rendering. In orchestrating mode, inlines the rendered README.md
-# as manifest.markdown. Does NOT add a `.content-name` root file or a
-# `body` arg, core.mkPlayground doesn't accept those.
+# (under `playground`) before the caller's `postResolve` hook. In
+# orchestrating mode, inlines the rendered README.md as
+# manifest.markdown. Does NOT add a `.content-name` root file or a `body`
+# arg, core.mkPlayground doesn't accept those.
 {
   core,
   content,
@@ -12,7 +13,7 @@ let
 
   # The environment's access control, else the authored one, else
   # owner-only.
-  withAccessControl =
+  placeAccessControl =
     accessControl: resolved:
     let
       pg = resolved.playground or { };
@@ -29,39 +30,30 @@ let
     };
 in
 {
-  # mkPlayground accepts an optional `postResolve` hook
-  # (env: resolved: resolved, `env` being { id, isLive }) that runs AFTER
-  # access control is in place. Consumers use it to layer repo-specific
-  # defaults (drive-size budgets, per-machine shapes, ...) without forking
-  # the content builder.
-  mkPlayground =
-    args@{
-      postResolve ? (_env: resolved: resolved),
-      ...
-    }:
-    common.mkBuilder {
-      kind = "playground";
-      coreBuilder = core.mkPlayground;
-      postResolve = ctx: resolved: postResolve ctx.env (withAccessControl ctx.accessControl resolved);
+  mkPlayground = common.mkBuilder {
+    kind = "playground";
+    coreBuilder = core.mkPlayground;
+    inherit placeAccessControl;
 
-      builderArgs =
-        {
-          name,
-          resolved,
-          pages,
-          staticDir,
-        }:
-        {
-          inherit name;
-          manifest =
-            resolved
-            // (
-              if resolved ? markdown || !(pages.has "README.md") then
-                { }
-              else
-                { markdown = pages.render "README.md"; }
-            );
-          static = staticDir;
-        };
-    } args;
+    builderArgs =
+      {
+        name,
+        resolved,
+        pages,
+        staticDir,
+        ...
+      }:
+      {
+        inherit name;
+        manifest =
+          resolved
+          // (
+            if resolved ? markdown || !(pages.has "README.md") then
+              { }
+            else
+              { markdown = pages.render "README.md"; }
+          );
+        static = staticDir;
+      };
+  };
 }

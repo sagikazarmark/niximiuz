@@ -66,6 +66,24 @@ let
   liveArgs = (build live)._mockMkCourseArgs;
   previewArgs = (build preview)._mockMkCourseArgs;
 
+  # Caller-supplied postResolve: reads the access control the library
+  # placed, to prove it runs after it.
+  sawAccessControl =
+    resolved:
+    resolved
+    // {
+      _sawAccessControl = resolved ? accessControl;
+    };
+
+  hookedPreviewArgs =
+    (contentR.mkCourse {
+      name = "hard-way";
+      env = preview;
+      manifest = authored;
+      children = childrenTree;
+      postResolve = _env: sawAccessControl;
+    })._mockMkCourseArgs;
+
   # ---------- orchestrating mode (source tree on disk) ----------
 
   # Pages render during evaluation; mockPkgs.writeText keeps each page's
@@ -89,6 +107,18 @@ let
   simpleDev = (fromSource "simple" simpleSrc dev)._mockMkCourseArgs;
   modularDev = (fromSource "modular" modularSrc dev)._mockMkCourseArgs;
   modularLive = (fromSource "modular" modularSrc live)._mockMkCourseArgs;
+
+  hookedSimplePreview =
+    (contentR.mkCourse {
+      name = "simple";
+      env = preview;
+      source = simpleSrc;
+      manifest = import (simpleSrc + "/manifest.nix") {
+        name = "simple";
+        env = content.environment.view preview;
+      };
+      postResolve = _env: sawAccessControl;
+    })._mockMkCourseArgs;
 
   sorted = builtins.sort builtins.lessThan;
 
@@ -399,6 +429,18 @@ in
   testMkCourseChildrenPassThrough = {
     expr = devArgs.children;
     expected = childrenTree;
+  };
+
+  # ---------- caller postResolve hook ----------
+
+  testMkCourseCallerPostResolveComposesAfterLib = {
+    expr = hookedPreviewArgs.manifest._sawAccessControl;
+    expected = true;
+  };
+
+  testMkCourseSourceCallerPostResolve = {
+    expr = hookedSimplePreview.manifest._sawAccessControl;
+    expected = true;
   };
 
   # ---------- error cases ----------

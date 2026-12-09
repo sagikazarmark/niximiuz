@@ -46,6 +46,7 @@ in
       rootFiles ? null,
       # Collector/orchestrating-mode args.
       source ? null,
+      postResolve ? (_env: resolved: resolved),
       ...
     }:
     let
@@ -60,9 +61,9 @@ in
         ]
       );
 
-      r = common.resolve {
-        kind = "Vendor";
-        inherit name env;
+      resolved = common.resolve {
+        kind = "vendor";
+        inherit name env postResolve;
         manifest = manifest // autoStyle manifest source;
       };
 
@@ -82,12 +83,10 @@ in
       // {
         inherit name;
         body = sourceBody;
-        manifest = builtins.removeAttrs r.manifest [ "name" ];
+        manifest = builtins.removeAttrs resolved [ "name" ];
         pages = sourcePages;
         static = sourceStatic;
-        rootFiles = sourceRootFiles // {
-          ".content-name" = pkgs.writeText "content-name" r.manifest.name;
-        };
+        rootFiles = sourceRootFiles // common.contentNameFile resolved.name;
       }
     );
 }

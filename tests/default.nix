@@ -1,6 +1,6 @@
 # Unified test suite. Merges core + content subjects into one runTests pass.
 #
-# Run: nix eval --file ./nix/niximiuz/tests/default.nix
+# Run: nix-instantiate --eval --strict tests/default.nix
 let
   lib = (import <nixpkgs> { }).lib;
   helpers = import ./helpers.nix;

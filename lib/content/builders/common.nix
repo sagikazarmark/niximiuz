@@ -1,15 +1,25 @@
 # Shared orchestrator for content builders. Translates one entry from its
 # authoring shape into a core-builder call for one environment.
 #
-# Static mode (source == null): `manifest` is resolved for the
-# environment; caller-supplied `restArgs` (body, static, rootFiles, ...)
-# forward to the core builder unchanged.
+# Every builder resolves the authored manifest the same way (`resolve`):
+# name and title derived for the environment, the environment's access
+# control placed where the kind keeps it, then the caller's `postResolve`
+# hook.
+#
+# Static mode (source == null): caller-supplied `restArgs` (body, static,
+# rootFiles, ...) forward to the core builder unchanged, next to the
+# resolved manifest.
 #
 # Orchestrating mode (source != null): pages in the source are rendered
-# with content.template. `builderArgs` callback produces the full args for
-# the core builder, gets { name, resolved, pages, staticDir }, where
+# with content.template. The kind's `builderArgs` callback produces the
+# full args for the core builder from
+#   { name, env, source, templateDirs, templateFunctions, data,
+#     resolved, pages, staticDir, args }
+# where
 #   pages.has "solution.md"     whether the source has that file
 #   pages.render "solution.md"  its rendered text
+#   args                        the builder's own arguments, for
+#                               kind-specific ones
 # `defaultBuilderArgs` captures the tutorial-style shape (manifest minus
 # name, body from index.md, static, .content-name rootFile) and kinds
 # compose off it as needed.
@@ -19,6 +29,8 @@
   pkgs,
 }:
 let
+  inherit (pkgs) lib;
+
   isPlainAttrs = v: builtins.isAttrs v && (v.type or null) != "derivation";
 
   mergeRootFiles =
@@ -50,23 +62,32 @@ let
     "postResolve"
   ];
 
-  # Default core-builder args for tutorial / training / course. Not used
-  # by playground (no body) or challenge (adds solution).
+  # label: the builder's name in errors, "content.mkPlayground".
+  label =
+    kind: "content.mk${lib.toUpper (builtins.substring 0 1 kind)}${builtins.substring 1 (-1) kind}";
+
+  # contentNameFile: the `.content-name` root file carrying the slug, which
+  # stays out of the manifest header.
+  contentNameFile = name: {
+    ".content-name" = pkgs.writeText "content-name" name;
+  };
+
+  # Default core-builder args for tutorial / training / challenge. Not
+  # used by playground (no body) or course (renders its own tree).
   defaultBuilderArgs =
     {
       name,
       resolved,
       pages,
       staticDir,
+      ...
     }:
     {
       inherit name;
       manifest = builtins.removeAttrs resolved [ "name" ];
       body = pages.render "index.md";
       static = staticDir;
-      rootFiles = {
-        ".content-name" = pkgs.writeText "content-name" resolved.name;
-      };
+      rootFiles = contentNameFile resolved.name;
     };
 
   # templatePages: the `pages` helper for a source directory. `vars` are
@@ -92,35 +113,41 @@ let
   # templateManifest: a manifest as templates see it.
   templateManifest = manifest: (core.lib.resolve.resolveCover manifest).manifest;
 
-  # resolve: the authored manifest as published in `env`, and the access
-  # control the environment gives it (null: leave it as authored).
+  noHook = _: resolved: resolved;
+
+  # resolve: the authored manifest as published in `env`.
+  #
+  #   placeAccessControl  accessControl: resolved: resolved, where the kind
+  #                       keeps the access control the environment gives
+  #                       (null: leave it as authored)
+  #   postResolve         env: resolved: resolved, the caller's last word
+  #                       (`env` being the environment's view, { id, isLive })
   resolve =
     {
       kind,
       name,
       env,
       manifest,
+      placeAccessControl ? noHook,
+      postResolve ? noHook,
     }:
-    {
-      manifest = content.environment.resolveManifest {
-        inherit env;
-        defaultName = name;
-        where = "content.mk${kind} ${name}";
-      } manifest;
-      accessControl = content.environment.accessControlFor env manifest;
-    };
+    postResolve (content.environment.view env) (
+      placeAccessControl (content.environment.accessControlFor env manifest) (
+        content.environment.resolveManifest {
+          inherit env;
+          defaultName = name;
+          where = "${label kind} ${name}";
+        } manifest
+      )
+    );
 
-  # mkBuilder: a content builder for one kind.
-  #
-  #   postResolve  { env, accessControl }: resolved: resolved, the kind's
-  #                own last word on the resolved manifest (where access
-  #                control goes, for instance). `env` is the environment's
-  #                view ({ id, isLive }).
+  # mkBuilder: a content builder for one kind. `placeAccessControl` as for
+  # `resolve`; the builder takes the caller's `postResolve`.
   mkBuilder =
     {
       kind,
       coreBuilder,
-      postResolve ? (_ctx: resolved: resolved),
+      placeAccessControl ? noHook,
       builderArgs ? defaultBuilderArgs,
     }:
     {
@@ -132,32 +159,30 @@ let
       templateFunctions ? { },
       data ? { },
       rootFiles ? null,
+      postResolve ? noHook,
       ...
     }@args:
     let
       restArgs = builtins.removeAttrs args builderOnlyArgs;
 
-      r = resolve {
+      resolved = resolve {
         inherit
           kind
           name
           env
           manifest
+          placeAccessControl
+          postResolve
           ;
       };
-      envView = content.environment.view env;
-      finalManifest = postResolve {
-        env = envView;
-        inherit (r) accessControl;
-      } r.manifest;
 
       pages = templatePages {
         inherit source;
         partials = content.template.partialsFrom templateDirs;
         functions = templateFunctions;
         vars = {
-          env = envView;
-          manifest = templateManifest (finalManifest // { inherit kind; });
+          env = content.environment.view env;
+          manifest = templateManifest (resolved // { inherit kind; });
           inherit data;
         };
       };
@@ -167,14 +192,23 @@ let
         restArgs
         // {
           inherit name;
-          manifest = finalManifest;
+          manifest = resolved;
         }
       else
         # Orchestrating mode: hand off to the kind's builderArgs, then merge
         # any caller-provided root sidecars.
-        applyRootFiles "content.mk${kind}.rootFiles" (builderArgs {
-          inherit name pages;
-          resolved = finalManifest;
+        applyRootFiles "${label kind}.rootFiles" (builderArgs {
+          inherit
+            name
+            env
+            source
+            templateDirs
+            templateFunctions
+            data
+            resolved
+            pages
+            args
+            ;
           staticDir = (core.discoverAssets source).static;
         }) rootFiles
     );
@@ -182,11 +216,10 @@ in
 {
   inherit
     builderOnlyArgs
-    mkBuilder
+    contentNameFile
     defaultBuilderArgs
-    applyRootFiles
-    templatePages
-    templateManifest
+    mkBuilder
     resolve
+    templateManifest
     ;
 }
