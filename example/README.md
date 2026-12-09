@@ -216,6 +216,10 @@ The workflows need, in the repository settings:
   `labctl auth login`.
 - Environments `preview`, `staging` and `release`. Required reviewers on
   `release` hold every live release until someone approves it.
+- On `staging` and `release`, deployment branches limited to `main`
+  ("Selected branches and tags"). That is what keeps a release started
+  from any other branch from publishing: such a run uses that branch's
+  workflow file, so a condition in the workflow could be edited away.
 
 ## Integration testing
 

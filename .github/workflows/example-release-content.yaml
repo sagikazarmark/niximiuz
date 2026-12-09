@@ -30,6 +30,9 @@ on:
 permissions:
   contents: read
 
+# Only main releases: the staging and release environments allow no other
+# branch, so a run started from one fails at its first job.
+
 # A newer release of the same content supersedes an older one, including one waiting for approval.
 concurrency:
   group: example-release-${{ inputs.kind }}-${{ inputs.name }}
@@ -46,7 +49,6 @@ env:
 jobs:
   staging:
     name: Release to staging
-    if: github.ref == 'refs/heads/main'
     runs-on: ubuntu-latest
     timeout-minutes: 60
 
@@ -109,7 +111,6 @@ jobs:
   live:
     name: Release to live
     needs: staging
-    if: github.ref == 'refs/heads/main'
     runs-on: ubuntu-latest
     timeout-minutes: 60
 
