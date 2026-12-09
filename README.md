@@ -10,17 +10,18 @@ Four layers, each usable on its own:
   `$out/content/...` file shapes). Plus yaml/image/resolve/utils/check
   helpers.
 - **Content** (`./lib/content`), authoring SDK on top of core. Adds
-  channels, access control, markdown templating (rendered during
-  evaluation, see [Templates](#templates)), and channel-iterating
-  builders. This is the higher-level interface authors
-  work against.
+  environments (see [Environments](#environments)), access control,
+  markdown templating (rendered during evaluation, see
+  [Templates](#templates)), and builders that build one entry for one
+  environment. This is the higher-level interface authors work against.
 - **Loaders** (`./lib/loaders`), directory-convention readers. Walk a
   repository laid out as `manifest.nix` + optional `bake.nix` / `vars.nix`
   sidecars, and feed entries into the content builders.
 - **Entrypoint** (`default.nix`), `mkContentPipeline` wires all three
   layers together with iximiuz-standard repo conventions (amd64-only
-  platforms, ubuntu rootfs default, `live`+extras channel convention,
-  `${registry}/${path}:${channel}` moving-tag format).
+  platforms, ubuntu rootfs default, `live` + `staging` environments and pull
+  request previews, content-addressed `${registry}/${path}:${hash}` image
+  tags).
 
 ## Usage
 
@@ -45,13 +46,13 @@ As a flake input:
         root = ./.;
         registry = "ghcr.io/you/your-labs";
         vars = {
-          # Threaded into bake moduleArgs for every channel.
+          # Threaded into bake moduleArgs.
           kubeVersion = "v1.34.0";
         };
         # Optional: extend the manifest-side `lib` namespace. niximiuz
         # injects `lib.hashedCover` by default; add repo-specific helpers
         # here instead of threading them through `extraManifestArgs`.
-        # extraManifestLibExtensions = _name: _path: _channel: final: prev: {
+        # extraManifestLibExtensions = _name: _path: _env: final: prev: {
         #   mkDefaultMachine = ...;
         # };
         # Optional: per-entry data exposed to templates as `@data.<key>@`.
@@ -63,15 +64,22 @@ As a flake input:
         # data = { bakeScope }: name: path: { ... };
       };
     in {
-      # Nested surface: `content.<kind>.<entry>.<channel>` and
-      # `content.bakeFiles.<entry>.<channel>`. Useful for custom projections
+      # Nested surface: `content.<kind>.<entry>.<environment>` and
+      # `content.bakeFiles.<module>`. Useful for custom projections
       # or if you want to expose a different naming scheme.
       inherit (content) bakeScope bakeFiles playgrounds tutorials challenges trainings courses;
 
-      # Flat projection: `packages.<system>.<kind>-<entry>-<channel>` and
-      # `packages.<system>.bake-<entry>-<channel>`. Ready for `nix build`
+      # Flat projection: `packages.<system>.<kind>-<entry>-<environment>`
+      # and `packages.<system>.bake-<module>`. Ready for `nix build`
       # and `nix flake check`.
       packages.${system} = niximiuz.mkPackages { inherit pkgs content; };
+
+      # Previews and workspaces, which packages can't enumerate. See
+      # [Environments](#environments).
+      legacyPackages.${system} = {
+        preview = args: niximiuz.mkEnvironmentPackages { inherit pkgs; content = content.preview args; };
+        workspace = args: niximiuz.mkEnvironmentPackages { inherit pkgs; content = content.workspace args; };
+      };
     };
 }
 ```
@@ -88,9 +96,10 @@ For a complete runnable flake, see `./example/flake.nix`.
 | `lib.core` | `{ pkgs }: → core // { content = ... }` | Core primitives + content layer as `.content`. |
 | `lib.content` | `{ pkgs }: → content` | Content layer on its own (no core attached). |
 | `lib.loaders` | `{ bake, content }` | Directory-walk helpers. No `pkgs` at this layer. |
-| `lib.flake` | `{ pkgs }: → { flatten, wrapPaths, mkPackages }` | Flake-output shaping. Flatten nested content into `packages.<system>.*`. |
-| `mkContentPipeline` | `{ pkgs, bake, root, registry, ... }: → { bakeScope, bakeFiles, playgrounds, tutorials, challenges, trainings, courses }` | Top-level entrypoint. |
-| `mkPackages` | `{ pkgs, content }: → { "<kind>-<entry>-<channel>" = drv; ... }` | Shorthand for `lib.flake.mkPackages`. |
+| `lib.flake` | `{ pkgs }: → { flatten, flattenEnvironment, wrapPaths, mkPackages }` | Flake-output shaping. Flatten nested content into `packages.<system>.*`. |
+| `mkContentPipeline` | `{ pkgs, bake, root, registry, ... }: → { bakeScope, bakeFiles, environments, forEnvironment, preview, playgrounds, tutorials, challenges, trainings, courses, vendors }` | Top-level entrypoint. |
+| `mkPackages` | `{ pkgs, content }: → { "<kind>-<entry>-<environment>" = drv; "bake-<module>" = drv; ... }` | Shorthand for `lib.flake.mkPackages`. |
+| `mkEnvironmentPackages` | `{ pkgs, content }: → { "<kind>-<entry>" = drv; ... }` | The same for one environment's content, such as `content.preview { ... }`. |
 | `overlays.default` | overlay providing `pkgs.labctl` | For publishing; building content needs no extra tools. |
 | `packages.*.labctl` | CLI tool | Apply via the overlay or reference directly. |
 
@@ -99,7 +108,7 @@ For a complete runnable flake, see `./example/flake.nix`.
 - **Full preset**: use `mkContentPipeline`. Repo conventions baked in.
 - **Custom repo layout**: compose `lib.loaders` + `lib.content` + `lib.core` yourself. See `default.nix` for the reference composition.
 - **Custom content shape**: `lib.content` is the most repo-neutral.
-  Channels + templates + builders, no directory assumptions. Usable from
+  Environments + templates + builders, no directory assumptions. Usable from
   non-standard layouts or even programmatic manifest sources.
 - **No opinions at all**: use `lib.core` directly. You get the platform
   output contract and nothing else.
@@ -113,7 +122,9 @@ mkContentPipeline {
 
   # Common
   defaultRoot         = "docker-image://.../rootfs:ubuntu-24-04";   # override if needed
-  channels            = [ "dev" ];                                   # extra channels; "live" is always present
+  environments        = { staging = { }; };                          # named environments besides live: { <id> = { accessControl ? null; }; }
+  fallbackEnvironment = "staging";                                    # where previews' and workspaces' references to entries they don't include go
+  previewAccessControl = { canList = [ "owner" ]; canRead = [ "anyone" ]; canStart = [ "anyone" ]; };
   vars                = { kubeVersion = "..."; ... };                 # moduleArgs passthrough
   data                = { bakeScope }: name: path: { ... };          # per-entry template data (@data.*@); default: empty
   extraImageRoots     = [ ];                                         # extra dirs with bake.nix modules
@@ -123,10 +134,11 @@ mkContentPipeline {
   coursesDir, templatesDir,
 
   # Escape hatches
-  extraBakeModuleArgs     = _channel: {};
-  extraBakeLibExtensions  = _channel: _final: _prev: {};
-  extraManifestLibExtensions = _name: _path: _channel: _final: _prev: {}; # repo-specific manifest helpers under `lib`
-  extraManifestArgs       = _name: _path: _channel: {};                  # repo-specific manifest fields
+  extraBakeModuleArgs     = {};
+  extraBakeLibExtensions  = _final: _prev: {};
+  extraManifestLibExtensions = _name: _path: _env: _final: _prev: {}; # repo-specific manifest helpers under `lib`
+  extraManifestArgs       = _name: _path: _env: {};                  # repo-specific manifest fields
+  extraPostResolve        = { playgrounds = env: resolved: resolved; }; # repo-specific playground defaults
 }
 ```
 
@@ -138,14 +150,69 @@ layers instead of using the preset.
 
 - **Platforms**: `[ "linux/amd64" ]`. Hardcoded, the platform is
   single-arch by design.
-- **Tag format**: `lib.tag channel "path"` produces
-  `${registry}/${path}:${channel}`. `lib.tagTarget channel "path" target`
-  adds that as the companion moving tag alongside the content-addressed
-  hash tag.
+- **Tag format**: `lib.tagTarget "path" target` tags the target
+  `${registry}/${path}:${hash}`, a hash of everything that goes into the
+  build, and sets `passthru.imageRef` for manifests. There is no moving
+  tag: images don't depend on the environment, so staging, previews and live
+  share them, and releasing to live pushes nothing new.
 - **Manifest lib**: every `manifest.nix` gets a `lib` attrset with
-  `lib.hashedCover`; repos extend it with `extraManifestLibExtensions`.
+  `lib.hashedCover` and `lib.nameOf`; repos extend it with
+  `extraManifestLibExtensions`.
 - **vars.nix sidecar**: per-entry `vars.nix` overrides (for both bake
   modules and template `@data.bake.*@` data) picked up automatically.
+
+## Environments
+
+An entry is built once per environment: `live`, the named environments
+(`staging` by default, what the main branch deploys), and on demand: pull
+request previews (`pr-6`) and
+private workspaces (`mark`, one person's working copy). The environment
+decides what the copy is called and who can see it; the content is the
+same.
+
+| | live | staging | preview `pr-6` | workspace `mark` |
+| --- | --- | --- | --- | --- |
+| name | `foo` | `foo-staging` | `foo-pr-6` | `foo-mark` |
+| title | `Foo Bar` | `[STAGING] Foo Bar` | `[PR-6] Foo Bar` | `[MARK] Foo Bar` |
+| access | `public = true` opens it up | as authored | anyone with the link, unlisted | as authored |
+
+- **Names** come from the manifest's `name`, or the entry's directory name
+  without one. The platform allows 5 to 80 characters; an authored name
+  gets 71, so the longest suffix (`-pr-99999`) still fits. Lowercase
+  letters, digits and dashes only.
+- **Titles** must be 10 to 120 characters on the platform; an authored
+  title gets 109, to leave room for `[PR-99999] `. Course module and
+  lesson titles are not marked.
+- **Access control** lands where a kind keeps it in its files: under
+  `playground` for playgrounds, at the top of a course. `public = true`
+  in a manifest opens up the live copy to everyone; other environments
+  ignore it. Previews impose `previewAccessControl`. Tutorials,
+  challenges and the rest carry none in their files.
+- **References** to other entries go through `lib.nameOf kind entry` in
+  manifests and `{% nameOf "kind" "entry" %}` in pages, which give the
+  other entry's name in the same environment:
+  `lib.nameOf "playground" "foo"` is `foo-staging` on staging. A preview or
+  workspace publishes only the entries it `include`s; references to
+  anything else resolve to `fallbackEnvironment` (staging).
+- **Collisions** fail evaluation: two entries of a kind with the same
+  name, or an entry whose staging name is another entry's name
+  (`foo-staging`, derived from `foo`, against a real `foo-staging`).
+
+Named environments are packages (`tutorial-foo-staging`). Previews and
+workspaces have arbitrary ids, which flake outputs can't enumerate, so
+they come from functions,
+`content.preview { id = "pr-6"; include = [ { kind = "tutorial"; name = "foo"; } ]; }`
+and `content.workspace { ... }`, which differ only in access control.
+Expose them as above and build one entry with:
+
+```bash
+drv=$(nix eval --raw --impure .#legacyPackages --apply '
+  lp: ((lp.${builtins.currentSystem}.preview {
+    id = "pr-6";
+    include = [ { kind = "tutorial"; name = "foo"; } ];
+  }).tutorial-foo).drvPath')
+nix build "$drv^out"
+```
 
 ## Templates
 
@@ -158,12 +225,12 @@ evaluation with the file and the offending markup in the message.
 ### Data: `@path@`
 
 ```markdown
-You are on **@channel@**, reading @manifest.title@ (k8s @data.bake.kubeVersion@).
+You are on **@env.id@**, reading @manifest.title@ (k8s @data.bake.kubeVersion@).
 ```
 
 | Root | Value |
 | --- | --- |
-| `channel` | the channel being built |
+| `env` | the environment being built: `env.id` (`live`, `staging`, `pr-6`, ...), `env.isLive` |
 | `manifest` | the entry's resolved manifest (camelCase keys, as in `manifest.nix`); on a lesson page, the lesson's |
 | `data` | what the pipeline's `data` hook returns for the entry |
 | `course`, `module` | on course pages: the course's and (modular courses) the module's manifest |
@@ -182,7 +249,7 @@ root (`user@example.com`, `@types/node@18`) is left alone.
 A directive calls a function with literal arguments: double-quoted strings
 (`\"` and `\\` escape) and integers. `|` pipes a result into the next
 function as its last argument. A bare string renders itself, which is how
-to write markup literally: `{% "@channel@" %}`, `{% "{%" %}`. Nothing else
+to write markup literally: `{% "@env.id@" %}`, `{% "{%" %}`. Nothing else
 needs escaping: `{{ .Values.x }}` and `${{ github.ref }}` pass through.
 
 | Function | Result |
@@ -196,6 +263,7 @@ needs escaping: `{{ .Values.x }}` and `${{ github.ref }}` pass through.
 | `trim s` | `s` without surrounding whitespace |
 | `trimPrefix prefix s`, `trimSuffix suffix s` | `s` without `prefix` / `suffix` |
 | `include name key="value" ...` | the partial `templates/<name>.md`, rendered |
+| `nameOf kind entry` | another entry's name in this environment (`mkContentPipeline` only), see [Environments](#environments) |
 
 Paths are relative to the page's directory (a lesson's directory, for
 course pages) and cannot leave it. File content is inserted as-is:
@@ -210,33 +278,41 @@ Partials come from the pipeline's `templatesDir` (`_templates/`), then the
 entry's `templates/`, then, for lesson pages, the lesson's `templates/`;
 a later directory's file wins. A partial's final newline is dropped, so
 `{% include %}` works inline. The rendering functions are also available
-directly as `content.template.{render,renderFile,partialsFrom}`.
+directly as `content.template.{render,renderFile,partialsFrom}`;
+`render` takes extra `functions` the way `mkContentPipeline` adds
+`nameOf`.
 
 ## Writing a manifest
 
 ```nix
 # playgrounds/foo/manifest.nix
-{ name, channel ? null, registry, defaultRoot, pkgs, lib, images ? {}, ... }:
+{ lib, images ? {}, ... }:
 {
-  inherit name;
-  title = "Foo";
-  channels = {
-    live = { name = "foo"; public = true; };
-    dev  = { name = "foo.dev"; };
-  };
-  playground = if channel == null then { } else {
+  name = "foo-playground";   # optional, defaults to the directory name
+  title = "Foo Playground";
+  public = true;             # the live copy is open to everyone
+  playground = {
     machines = [ {
       name = "foo";
       drives = [ { source = images.main.passthru.imageRef; } ];
     } ];
   };
 }
+
+# tutorials/foo/manifest.nix
+{ lib, ... }:
+{
+  title = "Getting Started with Foo";
+  playground.name = lib.nameOf "playground" "foo";
+}
 ```
 
 Fields available in `manifest.nix`:
-- `name`, `channel`, `pkgs`, `bakeScope`, always provided by niximiuz.
+- `name` (the entry's directory name), `env` (`{ id, isLive }`), `pkgs`,
+  `bakeScope`, always provided by niximiuz.
 - `lib`, always provided by niximiuz. Built-ins currently include
-  `lib.hashedCover`; repos add helpers via `extraManifestLibExtensions`.
+  `lib.hashedCover` and `lib.nameOf`; repos add helpers via
+  `extraManifestLibExtensions`.
 - `images`, when a bake module matches this entry, this is its
   `targets` attrset. Authors reach content-addressed refs via
   `images.<target>.passthru.imageRef`.

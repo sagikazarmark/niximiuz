@@ -1,9 +1,4 @@
 { ... }:
 {
-  title = "Invalid";
-  channels = {
-    live = {
-      name = "invalid";
-    };
-  };
+  title = "Invalid Course";
 }

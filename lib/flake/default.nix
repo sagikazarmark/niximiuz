@@ -1,5 +1,5 @@
 # Flake-output shaping helpers. Turn the nested
-# `content.<kind>.<entry>.<channel>` surface of `mkContentPipeline` into
+# `content.<kind>.<entry>.<environment>` surface of `mkContentPipeline` into
 # the flat attrsets `packages.<system>.*` expects.
 #
 # Naming is a convention, not a mandate: if your repo wants a different
@@ -9,19 +9,19 @@
 let
   inherit (pkgs) lib;
 
-  # flatten: `{ <entry> = { <channel> = v; }; }` →
-  # `{ "<prefix>-<entry>-<channel>" = v; }`. Pure; works on any nested
+  # flatten: `{ <entry> = { <environment> = v; }; }` →
+  # `{ "<prefix>-<entry>-<environment>" = v; }`. Pure; works on any nested
   # attrset, not just derivations.
   flatten =
     prefix: byEntry:
     builtins.listToAttrs (
       builtins.concatLists (
         lib.mapAttrsToList (
-          entry: byChannel:
-          lib.mapAttrsToList (channel: value: {
-            name = "${prefix}-${entry}-${channel}";
+          entry: byEnvironment:
+          lib.mapAttrsToList (environment: value: {
+            name = "${prefix}-${entry}-${environment}";
             value = value;
-          }) byChannel
+          }) byEnvironment
         ) byEntry
       )
     );
@@ -33,10 +33,23 @@ let
   wrapPaths =
     byName: builtins.mapAttrs (name: path: pkgs.runCommand name { } "ln -s ${path} $out") byName;
 
+  prefixed =
+    prefix: byName: lib.mapAttrs' (name: value: lib.nameValuePair "${prefix}-${name}" value) byName;
+
+  # flattenEnvironment: one environment's content
+  # (`{ playgrounds = { <entry> = drv; }; ... }`, as `forEnvironment` and
+  # `preview` return it) → `{ "<kind>-<entry>" = drv; }`, kinds singular.
+  flattenEnvironment =
+    built:
+    builtins.foldl' (acc: kind: acc // prefixed (lib.removeSuffix "s" kind) built.${kind}) { } (
+      builtins.attrNames built
+    );
+
   # mkPackages: project an `mkContentPipeline` output into the flat
-  # attrset `packages.<system>` wants. Kind names are singularized
-  # (playgrounds → playground, courses → course), bake files wrapped
-  # into symlink derivations.
+  # attrset `packages.<system>` wants: `<kind>-<entry>-<environment>` for
+  # the named environments, `bake-<module>` for bake files. Kind names
+  # are singularized (playgrounds → playground, courses → course), bake
+  # files wrapped into symlink derivations.
   mkPackages =
     content:
     flatten "playground" (content.playgrounds or { })
@@ -45,8 +58,13 @@ let
     // flatten "training" (content.trainings or { })
     // flatten "course" (content.courses or { })
     // flatten "vendor" (content.vendors or { })
-    // wrapPaths (flatten "bake" (content.bakeFiles or { }));
+    // wrapPaths (prefixed "bake" (content.bakeFiles or { }));
 in
 {
-  inherit flatten wrapPaths mkPackages;
+  inherit
+    flatten
+    flattenEnvironment
+    wrapPaths
+    mkPackages
+    ;
 }

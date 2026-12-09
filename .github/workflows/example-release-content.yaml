@@ -44,8 +44,8 @@ env:
   NAME: ${{ inputs.name }}
 
 jobs:
-  dev:
-    name: Release to dev
+  staging:
+    name: Release to staging
     if: github.ref == 'refs/heads/main'
     runs-on: ubuntu-latest
     timeout-minutes: 60
@@ -55,7 +55,7 @@ jobs:
       packages: write
 
     environment:
-      name: dev
+      name: staging
       url: ${{ steps.url.outputs.url }}
 
     steps:
@@ -93,18 +93,18 @@ jobs:
         env:
           IXIMIUZ_SESSION_ID: ${{ secrets.IXIMIUZ_SESSION_ID }}
           IXIMIUZ_ACCESS_TOKEN: ${{ secrets.IXIMIUZ_ACCESS_TOKEN }}
-        run: devenv shell just publish "$KIND" "$NAME" dev
+        run: devenv shell just publish "$KIND" "$NAME" staging
 
       - name: Look up the page URL
         id: url
         env:
           IXIMIUZ_SESSION_ID: ${{ secrets.IXIMIUZ_SESSION_ID }}
           IXIMIUZ_ACCESS_TOKEN: ${{ secrets.IXIMIUZ_ACCESS_TOKEN }}
-        run: echo "url=$(devenv shell just url "$KIND" "$NAME" dev | tail -n 1)" >> "$GITHUB_OUTPUT"
+        run: echo "url=$(devenv shell just url "$KIND" "$NAME" staging | tail -n 1)" >> "$GITHUB_OUTPUT"
 
   live:
     name: Release to live
-    needs: dev
+    needs: staging
     if: github.ref == 'refs/heads/main'
     runs-on: ubuntu-latest
     timeout-minutes: 60

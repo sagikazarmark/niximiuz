@@ -9,7 +9,7 @@ let
     dir = fixtures + "/page";
     partials = template.partialsFrom [ (fixtures + "/partials") ];
     vars = {
-      channel = "dev";
+      env.id = "dev";
       manifest = {
         title = "Etcd";
         machines = 3;
@@ -26,7 +26,7 @@ in
   # ---------- @path@ ----------
 
   testTemplateVars = {
-    expr = render "@manifest.title@ on @channel@, k8s @data.bake.kubeVersion@";
+    expr = render "@manifest.title@ on @env.id@, k8s @data.bake.kubeVersion@";
     expected = "Etcd on dev, k8s v1.34.0";
   };
 
@@ -57,11 +57,47 @@ in
     expected = "image: {{ .Values.image }} ref: \${{ github.ref }}";
   };
 
+  # ---------- caller functions ----------
+
+  testTemplateCallerFunction = {
+    expr = template.render {
+      functions.shout = {
+        params = [ "string" ];
+        fn = a: "${builtins.head a}!";
+      };
+    } ''{% shout "hi" %} {% "x" | shout %}'';
+    expected = "hi! x!";
+  };
+
+  testTemplateCallerFunctionChecksArgs = {
+    expr =
+      (builtins.tryEval (
+        template.render {
+          functions.shout = {
+            params = [ "string" ];
+            fn = a: builtins.head a;
+          };
+        } "{% shout 1 %}"
+      )).success;
+    expected = false;
+  };
+
+  # Built-ins can't be shadowed.
+  testTemplateCallerFunctionCannotShadowBuiltins = {
+    expr = template.render {
+      functions.trim = {
+        params = [ "string" ];
+        fn = _: "shadowed";
+      };
+    } ''{% trim " x " %}'';
+    expected = "x";
+  };
+
   # ---------- literals ----------
 
   testTemplateLiteralEscapesMarkup = {
-    expr = render ''{% "@channel@" %} {% "{%" %} {% "say \"hi\"" %}'';
-    expected = ''@channel@ {% say "hi"'';
+    expr = render ''{% "@env.id@" %} {% "{%" %} {% "say \"hi\"" %}'';
+    expected = ''@env.id@ {% say "hi"'';
   };
 
   testTemplateLiteralCannotFollowPipe = {
@@ -90,7 +126,7 @@ in
   # Embedded file content is not substituted.
   testTemplateEmbeddedTextIsRaw = {
     expr = render ''{% readFileLine "solution/install.sh" 16 %}'';
-    expected = "literal @channel@ stays";
+    expected = "literal @env.id@ stays";
   };
 
   testTemplateReadFileRangeAndUntil = {

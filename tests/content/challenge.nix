@@ -17,86 +17,59 @@ let
     core = recordingCore;
   };
 
-  authored = {
-    name = "";
-    title = "Invisible Pod";
-    channels = {
-      live = {
-        name = "invisible-pod";
+  live = content.mkEnvironment { id = "live"; };
+  dev = content.mkEnvironment { id = "dev"; };
+
+  build =
+    env:
+    contentR.mkChallenge {
+      name = "invisible-pod";
+      inherit env;
+      manifest = {
+        title = "Invisible Pod";
         public = true;
       };
-      dev = {
-        name = "invisible-pod.dev";
-      };
+      body = "# Problem";
+      solution = "# Answer for @env.id@";
     };
-  };
 
-  built = contentR.mkChallenge {
-    name = "invisible-pod";
-    manifest = authored;
-    body = "# Problem";
-    solution = "# Answer for __CHANNEL__";
-  };
-
-  devManifest = built.dev._mockMkChallengeArgs.manifest;
-  liveManifest = built.live._mockMkChallengeArgs.manifest;
+  devArgs = (build dev)._mockMkChallengeArgs;
+  liveManifest = (build live)._mockMkChallengeArgs.manifest;
 in
 {
-  testMkChallengeReturnsAttrsetKeyedByChannel = {
-    expr = builtins.sort builtins.lessThan (builtins.attrNames built);
-    expected = [
-      "dev"
-      "live"
-    ];
-  };
-
-  testMkChallengeEachEntryIsABuilderCall = {
-    expr = built.dev._kind;
+  testMkChallengeIsABuilderCall = {
+    expr = (build dev)._kind;
     expected = "recorded-mkChallenge";
   };
 
-  # solution param flows through without __CHANNEL__ substitution
-  # (substitution is manifest-only).
-  testMkChallengeSolutionPassedThroughUnsubstituted = {
-    expr = built.dev._mockMkChallengeArgs.solution;
-    expected = "# Answer for __CHANNEL__";
+  # Static mode renders nothing.
+  testMkChallengeSolutionPassedThrough = {
+    expr = devArgs.solution;
+    expected = "# Answer for @env.id@";
   };
 
   testMkChallengeBodyPassedThrough = {
-    expr = built.dev._mockMkChallengeArgs.body;
+    expr = devArgs.body;
     expected = "# Problem";
   };
 
-  testMkChallengeDevNameLifted = {
-    expr = devManifest.name;
-    expected = "invisible-pod.dev";
+  testMkChallengeDevName = {
+    expr = devArgs.manifest.name;
+    expected = "invisible-pod-dev";
   };
 
-  testMkChallengeLiveNameLifted = {
+  testMkChallengeLiveName = {
     expr = liveManifest.name;
     expected = "invisible-pod";
   };
 
   testMkChallengeDevTitlePrefixed = {
-    expr = devManifest.title;
-    expected = "DEV: Invisible Pod";
+    expr = devArgs.manifest.title;
+    expected = "[DEV] Invisible Pod";
   };
 
   testMkChallengeNoAccessControl = {
-    expr = (liveManifest ? accessControl) || (devManifest ? accessControl);
-    expected = false;
-  };
-
-  testMkChallengeMissingChannelsThrows = {
-    expr =
-      (builtins.tryEval (
-        builtins.deepSeq (contentR.mkChallenge {
-          name = "c";
-          manifest = {
-            title = "x";
-          };
-        }) null
-      )).success;
+    expr = (liveManifest ? accessControl) || (devArgs.manifest ? accessControl);
     expected = false;
   };
 }

@@ -1,28 +1,19 @@
 {
-  channel,
+  lib,
   ...
 }:
-let
-  playgroundSlug =
-    if channel == "live" then "niximiuz-example-2c20ac05" else "niximiuz-example-2c20ac05.${channel}";
-in
 {
+  name = "niximiuz-example-9b788ed3";
   title = "Niximiuz Example";
   description = "Tutorial that exercises the niximiuz content pipeline end to end.";
-
-  channels = {
-    live = {
-      name = "niximiuz-example-9b788ed3";
-    };
-    dev = {
-      name = "niximiuz-example-9b788ed3.dev";
-    };
-  };
 
   categories = [ "linux" ];
 
   playground = {
-    name = playgroundSlug;
+    # The playground's name in the environment being built: a preview
+    # links to the preview's playground when the pull request changes it
+    # too, and to the staging one otherwise.
+    name = lib.nameOf "playground" "niximiuz-example";
   };
 
   tasks = {

@@ -9,7 +9,7 @@ content:
 
 ```text
 niximiuz-simple-example/
-├── manifest.nix        title, description, channels
+├── manifest.nix        title, description
 ├── index.md            the course introduction
 └── lessons/
     ├── 01-getting-started/

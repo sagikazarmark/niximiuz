@@ -1,1 +1,1 @@
-Lesson @manifest.title@ of @course.title@ (@channel@)
+Lesson @manifest.title@ of @course.title@ (@env.id@)

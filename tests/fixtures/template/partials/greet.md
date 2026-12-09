@@ -1,1 +1,1 @@
-Hi @args.who@ on @channel@
+Hi @args.who@ on @env.id@

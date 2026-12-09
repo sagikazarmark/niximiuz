@@ -9,7 +9,7 @@ let
   common = import ./common.nix { inherit core content pkgs; };
 in
 {
-  mkChallenge = common.mkChanneled {
+  mkChallenge = common.mkBuilder {
     kind = "challenge";
     coreBuilder = core.mkChallenge;
     builderArgs =

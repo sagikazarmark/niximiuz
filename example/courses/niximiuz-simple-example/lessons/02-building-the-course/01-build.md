@@ -1,13 +1,13 @@
 # Building the course
 
-Build the channel you are currently reading:
+Build the environment you are currently reading:
 
 ```bash
-nix build .#course-niximiuz-simple-example-@channel@
+nix build .#course-niximiuz-simple-example-@env.id@
 ```
 
 Pages are rendered as templates, so they can use the course's data. The
-command above names the channel through `{% "@channel@" %}`.
+command above names the environment through `{% "@env.id@" %}`.
 
 The result contains the following publishable content:
 

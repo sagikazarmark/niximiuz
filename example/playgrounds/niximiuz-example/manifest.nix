@@ -6,15 +6,9 @@
   title = "Niximiuz Example";
   description = "A minimal playground showcasing niximiuz features";
 
-  channels = {
-    live = {
-      name = "niximiuz-example-2c20ac05";
-      public = true;
-    };
-    dev = {
-      name = "niximiuz-example-2c20ac05.dev";
-    };
-  };
+  name = "niximiuz-example-2c20ac05";
+  # Anyone can find and start the live playground.
+  public = true;
 
   categories = [ "linux" ];
 

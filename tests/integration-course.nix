@@ -4,20 +4,29 @@
 # and modules/ are stripped) and rendered pages landing in it.
 { pkgs, core }:
 let
+  inherit (core.content) environment mkEnvironment;
+
   collectors = (import ../lib/loaders).content.mkCollectors {
     perKind.courses = core.content.mkCourse;
     inherit core;
-    manifestArgs = name: _path: channel: { inherit name channel; };
+    manifestArgs = name: _path: env: {
+      inherit name;
+      env = environment.view env;
+    };
     templateDirs = path: [ (path + "/templates") ];
     data = _name: _path: { };
   };
 
-  courses = collectors.courses ./fixtures/content/courses;
+  courses =
+    env:
+    collectors.courses ./fixtures/content/courses (mkEnvironment {
+      id = env;
+    });
 in
 pkgs.runCommand "niximiuz-integration-course"
   {
-    simpleDev = courses.simple.dev;
-    modularLive = courses.modular.live;
+    simpleDev = (courses "dev").simple;
+    modularLive = (courses "live").modular;
   }
   ''
     fail() { echo "course-integration: $1" >&2; exit 1; }
@@ -32,12 +41,12 @@ pkgs.runCommand "niximiuz-integration-course"
     s="$simpleDev/content"
 
     [ "$(cat "$simpleDev/.content-name")" = simple-dev ] \
-      || fail "simple: .content-name should hold the channel slug"
+      || fail "simple: .content-name should hold the environment's name"
     grep -q '^kind: course$' "$s/index.md" || fail "simple: root kind missing"
-    grep -q '^title: .DEV: Simple Course.$' "$s/index.md" \
-      || fail "simple: root title should be DEV-prefixed"
+    grep -q '^title: .\[DEV\] Simple Course.$' "$s/index.md" \
+      || fail "simple: root title should be marked"
     ! grep -q '^name:' "$s/index.md" || fail "simple: slug leaked into the root header"
-    grep -q '^# DEV: Simple Course$' "$s/index.md" \
+    grep -q '^# \[DEV\] Simple Course$' "$s/index.md" \
       || fail "simple: root body not rendered"
     [ ! -e "$s/plan.md" ] || fail "simple: root author notes published"
     [ ! -e "$s/lessons" ] || fail "simple: lessons/ prefix not stripped"
@@ -46,14 +55,14 @@ pkgs.runCommand "niximiuz-integration-course"
     grep -q '^kind: lesson$' "$l/00-index.md" || fail "simple: lesson kind missing"
     grep -q '^name: 01-first$' "$l/00-index.md" || fail "simple: nodeName not passed"
     grep -q '^title: First$' "$l/00-index.md" || fail "simple: lesson title should not be prefixed"
-    grep -q '^description: first lesson on dev (dev)$' "$l/00-index.md" \
-      || fail "simple: lesson manifest not channel-resolved"
+    grep -q '^description: first lesson on dev$' "$l/00-index.md" \
+      || fail "simple: lesson manifest did not get the environment"
     headerOnly "$l/00-index.md" || fail "simple: lesson 00-index.md should be header-only"
-    [ "$(cat "$l/01-overview.md")" = "Lesson First of DEV: Simple Course (dev)" ] \
+    [ "$(cat "$l/01-overview.md")" = "Lesson First of [DEV] Simple Course (dev)" ] \
       || fail "simple: lesson page did not get the lesson's template data: $(cat "$l/01-overview.md")"
     grep -q '^apt-get install -y foo$' "$l/02-details.md" \
       || fail "simple: readFileBlock not rendered: $(cat "$l/02-details.md")"
-    grep -q '^Questions about DEV: Simple Course? Ask the author.$' "$l/02-details.md" \
+    grep -q '^Questions about \[DEV\] Simple Course? Ask the author.$' "$l/02-details.md" \
       || fail "simple: course partial not rendered"
     [ ! -e "$l/templates" ] || fail "simple: lesson templates/ published"
     [ -f "$l/__static__/pic.svg" ] || fail "simple: lesson static/ not copied"

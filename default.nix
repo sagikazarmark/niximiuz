@@ -1,7 +1,8 @@
 # Top-level entrypoint. Composes core + content + loaders with the
 # iximiuz conventions baked in (amd64-only platforms, ubuntu rootfs,
-# channel-tag pattern, standard content-directory layout). A consumer's
-# flake.nix typically only needs to set registry, vars, and root.
+# live/staging environments plus on-demand previews and workspaces, content-addressed
+# image tags, standard content-directory layout). A consumer's flake.nix
+# typically only needs to set registry, vars, and root.
 {
   mkContentPipeline =
     {
@@ -13,7 +14,22 @@
 
       # Optional knobs
       defaultRoot ? "docker-image://ghcr.io/iximiuz/labs/rootfs:ubuntu-24-04",
-      channels ? [ "dev" ], # extra channels beyond "live"; empty = live-only
+      # Named environments besides live, each built for every entry:
+      # { <id> = { accessControl ? null; }; }. Empty = live only. `staging`
+      # is what the main branch deploys, waiting to go live.
+      environments ? {
+        staging = { };
+      },
+      # The named environment that on-demand environments (previews and
+      # workspaces) refer to for entries they don't include.
+      fallbackEnvironment ? "staging",
+      # The access control previews impose (anyone with the link, out of
+      # listings). Workspaces impose none: like staging, they stay private.
+      previewAccessControl ? {
+        canList = [ "owner" ];
+        canRead = [ "anyone" ];
+        canStart = [ "anyone" ];
+      },
       vars ? { }, # moduleArgs pass-through (kubeVersion, ...)
 
       # Per-entry template data. Called with bakeScope curried in so
@@ -44,36 +60,69 @@
       templatesDir ? root + "/_templates",
 
       # Escape hatches
-      extraBakeModuleArgs ? _channel: { },
-      extraBakeLibExtensions ?
-        _channel: _final: _prev:
-        { },
+      extraBakeModuleArgs ? { },
+      extraBakeLibExtensions ? _final: _prev: { },
       # Manifest-side helper namespace extensions. Manifests always get a
       # `lib` attrset; this hook layers repo-specific helpers onto it using
-      # nixpkgs-overlay semantics (`final: prev: { ... }`).
+      # nixpkgs-overlay semantics (`final: prev: { ... }`). `env` is the
+      # environment being built (content.mkEnvironment).
       extraManifestLibExtensions ?
-        _name: _path: _channel: _final: _prev:
+        _name: _path: _env: _final: _prev:
         { },
       # Repo-specific manifest fields that are not helper functions. Use
       # `extraManifestLibExtensions` for anything that belongs under `lib`.
       extraManifestArgs ?
-        _name: _path: _channel:
+        _name: _path: _env:
         { },
 
-      # Per-kind post-resolve hooks. Run AFTER the library's built-in
-      # transforms (e.g. access-control injection on playgrounds). Use
-      # these to layer repo-specific defaults like drive-size budgets
-      # without forking the content builders. Currently wired for
-      # `playgrounds`; other kinds accept the knob but no-op today.
+      # Per-kind post-resolve hooks (env: resolved: resolved, `env` being
+      # { id, isLive }). Run AFTER the library's built-in transforms (e.g.
+      # access-control injection on playgrounds). Use these to layer
+      # repo-specific defaults like drive-size budgets without forking the
+      # content builders. Currently wired for `playgrounds`; other kinds
+      # accept the knob but no-op today.
       extraPostResolve ? { },
     }:
     let
+      inherit (pkgs) lib;
+
       platforms = [ "linux/amd64" ]; # iximiuz convention
-      allChannels = [ "live" ] ++ channels;
 
       loaders = import ./lib/loaders;
       core = import ./lib/core { inherit pkgs; };
       content = core.content;
+      env = content.environment;
+
+      # ---------- environments ----------
+
+      namedEnvironments = {
+        live = content.mkEnvironment { id = "live"; };
+      }
+      // builtins.mapAttrs (id: opts: content.mkEnvironment (opts // { inherit id; })) environments;
+
+      # mkOnDemand: an environment built on request rather than as a
+      # package. `include` lists the entries published in it
+      # ([ { kind = "tutorial"; name = "foo"; } ], kinds singular);
+      # references to anything else resolve to fallbackEnvironment. null
+      # publishes everything in it.
+      mkOnDemand =
+        what: accessControl:
+        {
+          id,
+          include ? null,
+        }:
+        if namedEnvironments ? ${id} then
+          throw "${what}: \"${id}\" is a named environment"
+        else
+          content.mkEnvironment {
+            inherit id accessControl;
+            members = include;
+            fallback =
+              namedEnvironments.${fallbackEnvironment}
+                or (throw "${what}: the fallback environment \"${fallbackEnvironment}\" is not a named environment");
+          };
+
+      # ---------- images ----------
 
       imageRoots = extraImageRoots ++ [ playgroundsDir ];
       discoveredBakeModules = builtins.foldl' (
@@ -81,110 +130,119 @@
       ) { } imageRoots;
       modules = extraBakeModules // discoveredBakeModules;
 
-      moduleArgs =
-        channel:
-        {
-          inherit
-            channel
-            registry
-            defaultRoot
-            platforms
-            ;
+      # Images do not depend on the environment: every environment uses
+      # the same content-addressed tags, so promoting content from staging to
+      # live pushes no new image.
+      bakeScope = loaders.bake.mkScope {
+        inherit bake modules;
+        moduleArgs = {
+          inherit registry defaultRoot platforms;
         }
         // vars
-        // (extraBakeModuleArgs channel);
+        // extraBakeModuleArgs;
+        lib =
+          final: prev:
+          {
+            # Filter that excludes Nix tooling files from an imported
+            # Docker context, so edits to those files do not invalidate
+            # the context store-path hash. Consumed via
+            # `lib.mkContextWith { path = ./.; filter = lib.nixFileFilter; }`.
+            nixFileFilter =
+              p: _t:
+              !(builtins.elem (baseNameOf p) [
+                "bake.nix"
+                "default.nix"
+                "manifest.nix"
+              ]);
 
-      # scope-for-channel closure. The lib extensions are constructed
-      # inline so channel-dependent helpers close over `channel`
-      # naturally; modules call `lib.tag "path"` without threading the
-      # channel themselves.
-      mkBakeScope =
-        channel:
-        loaders.bake.mkScope {
-          inherit bake modules;
-          moduleArgs = moduleArgs channel;
-          lib =
-            final: prev:
-            {
-              # Moving-tag builder: `lib.tag "path"` →
-              # "<registry>/<path>:<channel>". Used on simple moving-tag
-              # targets and by `tagTarget` for the companion tag it appends
-              # next to the content-addressed hash tag.
-              tag = path: "${registry}/${path}:${channel}";
+            # Shorthand for `lib.mkTarget` with the iximiuz defaults:
+            # single-arch, rooted on the shared base rootfs. Targets
+            # whose root is a chained image should call `lib.mkTarget`
+            # directly and pass their own `contexts.root`.
+            mkRootTarget =
+              args:
+              prev.mkTarget (
+                {
+                  inherit platforms;
+                  contexts.root = defaultRoot;
+                }
+                // args
+              );
 
-              # Filter that excludes Nix tooling files from an imported
-              # Docker context, so edits to those files do not invalidate
-              # the context store-path hash. Consumed via
-              # `lib.mkContextWith { path = ./.; filter = lib.nixFileFilter; }`.
-              nixFileFilter =
-                p: _t:
-                !(builtins.elem (baseNameOf p) [
-                  "bake.nix"
-                  "default.nix"
-                  "manifest.nix"
-                ]);
+            # Content-addressed tag: `lib.tagTarget "path" target` tags
+            # the target `<registry>/<path>:<hash>` and sets
+            # `passthru.imageRef` for manifests to use.
+            tagTarget =
+              path: target:
+              core.lib.image.tagTarget {
+                inherit path target;
+                repository = registry;
+              };
 
-              # Shorthand for `lib.mkTarget` with the iximiuz defaults:
-              # single-arch, rooted on the shared base rootfs. Targets
-              # whose root is a chained image should call `lib.mkTarget`
-              # directly and pass their own `contexts.root`.
-              mkRootTarget =
-                args:
-                prev.mkTarget (
-                  {
-                    inherit platforms;
-                    contexts.root = defaultRoot;
-                  }
-                  // args
-                );
+            # camelCase → UPPER_SNAKE attrset transform for Dockerfile
+            # ARGs.
+            toBuildArgs = core.lib.toBuildArgs;
+          }
+          // (extraBakeLibExtensions final prev);
+      };
 
-              # Content-addressed tag helper. Wraps the pure library
-              # helper and additionally appends the moving companion tag
-              # for this channel.
-              tagTarget =
-                path: target:
-                let
-                  hashed = core.lib.image.tagTarget {
-                    inherit path target;
-                    repository = registry;
-                  };
-                in
-                hashed
-                // {
-                  tags = hashed.tags ++ [ "${registry}/${path}:${channel}" ];
-                };
+      bakeFiles = loaders.bake.collectBakeFiles {
+        inherit bake;
+        scope = bakeScope;
+      };
 
-              # camelCase → UPPER_SNAKE attrset transform for Dockerfile
-              # ARGs.
-              toBuildArgs = core.lib.toBuildArgs;
-            }
-            // (extraBakeLibExtensions channel final prev);
+      # ---------- content ----------
+
+      kinds = {
+        playground = {
+          dir = playgroundsDir;
+          build =
+            args:
+            content.mkPlayground (args // { postResolve = extraPostResolve.playgrounds or noopPostResolve; });
         };
+        tutorial = {
+          dir = tutorialsDir;
+          build = content.mkTutorial;
+        };
+        challenge = {
+          dir = challengesDir;
+          build = content.mkChallenge;
+        };
+        training = {
+          dir = trainingsDir;
+          build = content.mkTraining;
+        };
+        course = {
+          dir = coursesDir;
+          build = content.mkCourse;
+        };
+        vendor = {
+          dir = vendorsDir;
+          build = content.mkVendor;
+        };
+      };
 
-      # "live" is always present; read channel-invariant scope fields from
-      # it.
-      bakeScope = mkBakeScope "live";
+      noopPostResolve = _env: resolved: resolved;
+
+      entryPaths = builtins.mapAttrs (_: k: loaders.content.discoverManifests core k.dir) kinds;
 
       # Manifest helper surface. Mirrors nix-docker-bake's split between
       # plain args and a separately-extensible `lib` namespace so repos can
       # add manifest helpers without routing them through `extraManifestArgs`.
       manifestLibFor =
-        name: path: channel:
-        pkgs.lib.fix (
+        name: path: e:
+        lib.fix (
           final:
           let
             prev = {
               inherit (core) hashedCover;
+              # `lib.nameOf "playground" "foo"`: the published name of
+              # another entry in this environment.
+              nameOf = env.nameOf names e;
             };
           in
-          prev // (extraManifestLibExtensions name path channel final prev)
+          prev // (extraManifestLibExtensions name path e final prev)
         );
-
-      bakeFiles = loaders.bake.collectBakeFiles {
-        inherit bake modules;
-        channels = allChannels;
-        scopeFor = mkBakeScope;
-      };
 
       manifestArgs = loaders.content.mkManifestArgs {
         inherit pkgs bakeScope;
@@ -192,60 +250,86 @@
         extras = extraManifestArgs;
       };
 
-      templateDirs = loaders.content.mkTemplateDirs { globals = [ templatesDir ]; };
+      # The authored name of every entry: { <kind> = { <entry> = name; }; },
+      # read from the live manifests. Defaults to the directory name.
+      names = builtins.mapAttrs (
+        _kind:
+        builtins.mapAttrs (
+          entry: path:
+          (import (path + "/manifest.nix") (manifestArgs entry path namedEnvironments.live)).name or entry
+        )
+      ) entryPaths;
 
-      dataFn = data { inherit bakeScope; };
-
-      noopPostResolve = _channelConfig: resolved: resolved;
+      templateFunctions = e: {
+        # `{% nameOf "playground" "foo" %}`
+        nameOf = {
+          params = [
+            "string"
+            "string"
+          ];
+          fn = a: env.nameOf names e (builtins.elemAt a 0) (builtins.elemAt a 1);
+        };
+      };
 
       collectors = loaders.content.mkCollectors {
-        perKind = {
-          playgrounds =
-            args:
-            content.mkPlayground (args // { postResolve = extraPostResolve.playgrounds or noopPostResolve; });
-          tutorials = content.mkTutorial;
-          challenges = content.mkChallenge;
-          trainings = content.mkTraining;
-          courses = content.mkCourse;
-          vendors = content.mkVendor;
-        };
-        inherit
-          core
-          manifestArgs
-          templateDirs
-          ;
-        data = dataFn;
+        perKind = builtins.mapAttrs (_: k: k.build) kinds;
+        inherit core manifestArgs templateFunctions;
+        templateDirs = loaders.content.mkTemplateDirs { globals = [ templatesDir ]; };
+        data = data { inherit bakeScope; };
         extraRootFiles =
-          name: path: channel:
-          if
-            builtins.pathExists (path + "/bake.nix")
-            && builtins.hasAttr name bakeFiles
-            && builtins.hasAttr channel bakeFiles.${name}
-          then
-            { "docker-bake.json" = bakeFiles.${name}.${channel}; }
+          name: path:
+          if builtins.pathExists (path + "/bake.nix") && bakeFiles ? ${name} then
+            { "docker-bake.json" = bakeFiles.${name}; }
           else
             { };
       };
 
-      playgrounds = collectors.playgrounds playgroundsDir;
-      tutorials = collectors.tutorials tutorialsDir;
-      challenges = collectors.challenges challengesDir;
-      trainings = collectors.trainings trainingsDir;
-      courses = collectors.courses coursesDir;
-      vendors = collectors.vendors vendorsDir;
+      # forEnvironment: every entry built for one environment:
+      # { playgrounds = { <entry> = drv; }; tutorials = ...; ... }. An
+      # entry whose published name clashes with another's fails.
+      forEnvironment =
+        e:
+        lib.mapAttrs' (
+          kind: k:
+          lib.nameValuePair "${kind}s" (
+            builtins.mapAttrs (entry: drv: builtins.seq (env.checkUnique names e kind entry) drv) (
+              collectors.${kind} k.dir e
+            )
+          )
+        ) kinds;
+
+      builtByEnvironment = builtins.mapAttrs (_: forEnvironment) namedEnvironments;
+
+      # { <entry> = { <environment> = drv; }; } for one kind.
+      byEntry =
+        kind:
+        builtins.mapAttrs (
+          entry: _: builtins.mapAttrs (_: built: built."${kind}s".${entry}) builtByEnvironment
+        ) entryPaths.${kind};
     in
     {
       bakeModules = modules;
 
-      inherit
-        bakeScope
-        bakeFiles
-        playgrounds
-        tutorials
-        challenges
-        trainings
-        courses
-        vendors
-        ;
+      inherit bakeScope bakeFiles forEnvironment;
+
+      environments = namedEnvironments;
+
+      # preview { id = "pr-6"; include = [ { kind; name; } ... ]; }: every
+      # entry built for a pull request preview, shaped like
+      # `forEnvironment`'s result. Anyone with the link can see it.
+      preview = args: forEnvironment (mkOnDemand "preview" previewAccessControl args);
+
+      # workspace { id = "mark"; include = [ ... ]; }: the same for a
+      # private working copy, such as one person's. Access is as authored,
+      # owner-only by default, as on staging.
+      workspace = args: forEnvironment (mkOnDemand "workspace" null args);
+
+      # Named environments, nested: `<kind>s.<entry>.<environment>`.
+      playgrounds = byEntry "playground";
+      tutorials = byEntry "tutorial";
+      challenges = byEntry "challenge";
+      trainings = byEntry "training";
+      courses = byEntry "course";
+      vendors = byEntry "vendor";
     };
 }

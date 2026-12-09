@@ -3,7 +3,7 @@
 #
 # Two kinds of markup:
 #
-#   @path@             Data. `@channel@`, `@manifest.title@`,
+#   @path@             Data. `@env.id@`, `@manifest.title@`,
 #                      `@data.bake.kubeVersion@`. Only a path whose first
 #                      segment names a template variable is substituted;
 #                      anything else (`user@example.com`,
@@ -18,7 +18,7 @@
 #
 #                      The piped value becomes the last argument, as in Go
 #                      templates. A bare literal renders itself, which is
-#                      how to write the markup literally: {% "@channel@" %},
+#                      how to write the markup literally: {% "@env.id@" %},
 #                      {% "{%" %}.
 #
 # Directive output is inserted as-is: `@...@` in an embedded file is never
@@ -38,6 +38,8 @@
 #   trimSuffix suffix s           drop `suffix` from the end, if present
 #   include name key="value"...   render the partial `name`; inside it the
 #                                 named arguments are `@args.<key>@`
+#
+# Callers add their own through `render`'s `functions`.
 { lib, extractBlock }:
 let
   inherit (builtins)
@@ -289,96 +291,100 @@ let
           l
       ) lines;
 
-  functions = ctx: where: {
-    readFile = {
-      params = [ "string" ];
-      fn = a: builtins.readFile (resolveIn where ctx.dir "page directory" (head a));
+  # Callers' functions first, so a built-in can't be shadowed.
+  functions =
+    ctx: where:
+    ctx.functions
+    // {
+      readFile = {
+        params = [ "string" ];
+        fn = a: builtins.readFile (resolveIn where ctx.dir "page directory" (head a));
+      };
+      readFileLine = {
+        params = [
+          "string"
+          "int"
+        ];
+        fn =
+          a: lineRange where (resolveIn where ctx.dir "page directory" (head a)) (elemAt a 1) (elemAt a 1);
+      };
+      readFileRange = {
+        params = [
+          "string"
+          "int"
+          "int"
+        ];
+        fn =
+          a: lineRange where (resolveIn where ctx.dir "page directory" (head a)) (elemAt a 1) (elemAt a 2);
+      };
+      readFileUntil = {
+        params = [
+          "string"
+          "int"
+        ];
+        fn = a: lineRange where (resolveIn where ctx.dir "page directory" (head a)) 1 (elemAt a 1);
+      };
+      readFileBlock = {
+        params = [
+          "string"
+          "string"
+        ];
+        fn =
+          a:
+          extractBlock "${where}: ${head a}" (elemAt a 1) (
+            builtins.readFile (resolveIn where ctx.dir "page directory" (head a))
+          );
+      };
+      unindent = {
+        params = [ "string" ];
+        fn = a: unindent (head a);
+      };
+      trim = {
+        params = [ "string" ];
+        fn = a: lib.trim (head a);
+      };
+      trimPrefix = {
+        params = [
+          "string"
+          "string"
+        ];
+        fn = a: lib.removePrefix (head a) (elemAt a 1);
+      };
+      trimSuffix = {
+        params = [
+          "string"
+          "string"
+        ];
+        fn = a: lib.removeSuffix (head a) (elemAt a 1);
+      };
+      include = {
+        params = [ "string" ];
+        named = true;
+        fn =
+          a: named:
+          let
+            name = head a;
+            partial =
+              ctx.partials.${name}
+                or (throw "${where}: no partial '${name}' (available: ${lib.concatStringsSep ", " (builtins.attrNames ctx.partials)})");
+          in
+          if ctx.depth >= maxIncludeDepth then
+            throw "${where}: partials nest deeper than ${toString maxIncludeDepth} (recursive include?)"
+          else
+            # A partial file's final newline is not part of its text, so an
+            # inline include stays inline.
+            renderWith (
+              ctx
+              // {
+                file = toString partial;
+                depth = ctx.depth + 1;
+                vars = ctx.vars // {
+                  args = named;
+                };
+              }
+            ) (lib.removeSuffix "\n" (builtins.readFile partial));
+      };
     };
-    readFileLine = {
-      params = [
-        "string"
-        "int"
-      ];
-      fn =
-        a: lineRange where (resolveIn where ctx.dir "page directory" (head a)) (elemAt a 1) (elemAt a 1);
-    };
-    readFileRange = {
-      params = [
-        "string"
-        "int"
-        "int"
-      ];
-      fn =
-        a: lineRange where (resolveIn where ctx.dir "page directory" (head a)) (elemAt a 1) (elemAt a 2);
-    };
-    readFileUntil = {
-      params = [
-        "string"
-        "int"
-      ];
-      fn = a: lineRange where (resolveIn where ctx.dir "page directory" (head a)) 1 (elemAt a 1);
-    };
-    readFileBlock = {
-      params = [
-        "string"
-        "string"
-      ];
-      fn =
-        a:
-        extractBlock "${where}: ${head a}" (elemAt a 1) (
-          builtins.readFile (resolveIn where ctx.dir "page directory" (head a))
-        );
-    };
-    unindent = {
-      params = [ "string" ];
-      fn = a: unindent (head a);
-    };
-    trim = {
-      params = [ "string" ];
-      fn = a: lib.trim (head a);
-    };
-    trimPrefix = {
-      params = [
-        "string"
-        "string"
-      ];
-      fn = a: lib.removePrefix (head a) (elemAt a 1);
-    };
-    trimSuffix = {
-      params = [
-        "string"
-        "string"
-      ];
-      fn = a: lib.removeSuffix (head a) (elemAt a 1);
-    };
-    include = {
-      params = [ "string" ];
-      named = true;
-      fn =
-        a: named:
-        let
-          name = head a;
-          partial =
-            ctx.partials.${name}
-              or (throw "${where}: no partial '${name}' (available: ${lib.concatStringsSep ", " (builtins.attrNames ctx.partials)})");
-        in
-        if ctx.depth >= maxIncludeDepth then
-          throw "${where}: partials nest deeper than ${toString maxIncludeDepth} (recursive include?)"
-        else
-          # A partial file's final newline is not part of its text, so an
-          # inline include stays inline.
-          renderWith (
-            ctx
-            // {
-              file = toString partial;
-              depth = ctx.depth + 1;
-              vars = ctx.vars // {
-                args = named;
-              };
-            }
-          ) (lib.removeSuffix "\n" (builtins.readFile partial));
-    };
-  };
 
   call =
     ctx: where: stage: input:
@@ -453,12 +459,16 @@ let
   #   dir        directory that readFile* paths are relative to
   #   vars       { <root> = value; }, the roots `@path@` can name
   #   partials   { <name> = file; }, what `include` can render
+  #   functions  { <name> = { params = [ "string" ... ]; fn = args: ...; }; },
+  #              functions directives can call besides the built-in ones;
+  #              `params` lists the argument types ("string", "int")
   render =
     {
       file ? "<template>",
       dir ? null,
       vars ? { },
       partials ? { },
+      functions ? { },
     }:
     text:
     renderWith {
@@ -466,6 +476,7 @@ let
         file
         dir
         partials
+        functions
         ;
       # `args` is always a root, so `@args.x@` outside a partial is an
       # error rather than literal text.

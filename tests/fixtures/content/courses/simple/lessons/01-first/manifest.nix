@@ -1,7 +1,7 @@
 # Node manifests receive the course manifest args plus `nodeName`.
-{ nodeName, channel, ... }:
+{ nodeName, env, ... }:
 {
   name = nodeName;
   title = "First";
-  description = "first lesson on __CHANNEL__ (${channel})";
+  description = "first lesson on ${env.id}";
 }

@@ -13,4 +13,4 @@ cd /tmp
 # @block:cdBack
 cd -
 # @endblock
-literal @channel@ stays
+literal @env.id@ stays

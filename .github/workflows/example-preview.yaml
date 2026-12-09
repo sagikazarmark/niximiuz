@@ -95,7 +95,7 @@ jobs:
         env:
           KIND: ${{ matrix.kind }}
           NAME: ${{ matrix.name }}
-        run: devenv shell just check "$KIND" "$NAME" dev
+        run: devenv shell just check "$KIND" "$NAME" staging
 
   # PRs from branches of this repository: publish a preview per changed content.
   preview:
@@ -152,6 +152,9 @@ jobs:
         env:
           IXIMIUZ_SESSION_ID: ${{ secrets.IXIMIUZ_SESSION_ID }}
           IXIMIUZ_ACCESS_TOKEN: ${{ secrets.IXIMIUZ_ACCESS_TOKEN }}
+          # Everything this PR previews: references between these entries
+          # resolve to their previews, references to anything else to staging.
+          NIXIMIUZ_INCLUDE: ${{ needs.detect.outputs.matrix }}
         run: |
           RESULT="$RUNNER_TEMP/$RESULT_FILE"
           devenv shell just preview "$KIND" "$NAME" "$PREVIEW_ID" "$RESULT"

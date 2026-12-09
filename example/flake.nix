@@ -38,17 +38,21 @@
           }
         );
 
+      contentFor =
+        pkgs:
+        niximiuz.mkContentPipeline {
+          inherit pkgs;
+          bake = bake.lib;
+          root = ./.;
+          registry = "ghcr.io/sagikazarmark/niximiuz/examples";
+        };
+
       packagesFor =
         pkgs:
-        let
-          content = niximiuz.mkContentPipeline {
-            inherit pkgs;
-            bake = bake.lib;
-            root = ./.;
-            registry = "ghcr.io/sagikazarmark/niximiuz/examples";
-          };
-        in
-        niximiuz.mkPackages { inherit pkgs content; };
+        niximiuz.mkPackages {
+          inherit pkgs;
+          content = contentFor pkgs;
+        };
     in
     {
       # Every content + bake artifact the pipeline produces, flattened
@@ -57,8 +61,30 @@
       # challenges/ ... surfaces here automatically, no flake edit.
       packages = forAllSystems ({ pkgs, ... }: packagesFor pkgs);
 
+      # On-demand environments, which flake outputs can't enumerate:
+      # `preview { id = "pr-6"; include = [ { kind; name; } ]; }` (a pull
+      # request preview, anyone with the link) and `workspace { ... }` (a
+      # private working copy) give `<kind>-<entry>` derivations.
+      # `just build` builds from them for ids other than live and staging.
+      legacyPackages = forAllSystems (
+        { pkgs, ... }:
+        let
+          content = contentFor pkgs;
+          packagesOf =
+            built:
+            niximiuz.mkEnvironmentPackages {
+              inherit pkgs;
+              content = built;
+            };
+        in
+        {
+          preview = args: packagesOf (content.preview args);
+          workspace = args: packagesOf (content.workspace args);
+        }
+      );
+
       # `nix flake check` from inside example/ exercises the full
-      # pipeline (template rendering, bake scope wiring, channel handling)
+      # pipeline (template rendering, bake scope wiring, environments)
       # independently from the niximiuz tests.
       checks = forAllSystems ({ pkgs, ... }: packagesFor pkgs);
     };

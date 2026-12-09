@@ -1,4 +1,5 @@
 {
+  content,
   mockPkgs,
   core,
   ...
@@ -16,18 +17,18 @@ let
     core = recordingCore;
   };
 
-  authored = {
-    name = "";
-    title = "Kubernetes the Hard Way";
-    channels = {
-      live = {
-        name = "khtw";
-        public = true;
-      };
-      dev = {
-        name = "khtw.dev";
-      };
+  live = content.mkEnvironment { id = "live"; };
+  dev = content.mkEnvironment { id = "dev"; };
+  preview = content.mkEnvironment {
+    id = "pr-6";
+    accessControl = {
+      canRead = [ "anyone" ];
     };
+  };
+
+  authored = {
+    title = "Kubernetes the Hard Way";
+    public = true;
   };
 
   childrenTree = {
@@ -35,61 +36,68 @@ let
       manifest = {
         kind = "module";
         title = "Module One";
-        description = "# Module for __CHANNEL__";
+        description = "# Module for @env.id@";
       };
       children = {
         "01-lesson" = {
           manifest = {
             kind = "lesson";
             title = "Lesson One";
-            description = "see oci://x:__CHANNEL__ for details";
+            description = "see @env.id@ for details";
           };
           contentFiles = {
-            "notes.md" = "notes for __CHANNEL__ channel";
+            "notes.md" = "notes for @env.id@";
           };
         };
       };
     };
   };
 
-  built = contentR.mkCourse {
-    name = "khtw";
-    manifest = authored;
-    children = childrenTree;
-  };
+  build =
+    env:
+    contentR.mkCourse {
+      name = "hard-way";
+      inherit env;
+      manifest = authored;
+      children = childrenTree;
+    };
 
-  devArgs = built.dev._mockMkCourseArgs;
-  liveArgs = built.live._mockMkCourseArgs;
+  devArgs = (build dev)._mockMkCourseArgs;
+  liveArgs = (build live)._mockMkCourseArgs;
+  previewArgs = (build preview)._mockMkCourseArgs;
 
   # ---------- orchestrating mode (source tree on disk) ----------
 
   # Pages render during evaluation; mockPkgs.writeText keeps each page's
   # text so tests can read it back.
   fromSource =
-    name: dir:
+    name: dir: env:
     contentR.mkCourse {
-      inherit name;
+      inherit name env;
       source = dir;
       templateDirs = [ (dir + "/templates") ];
-      loadManifest = channel: import (dir + "/manifest.nix") { inherit name channel; };
+      manifest = import (dir + "/manifest.nix") {
+        inherit name;
+        env = content.environment.view env;
+      };
     };
 
   fixtures = ../fixtures/content/courses;
   simpleSrc = fixtures + "/simple";
   modularSrc = fixtures + "/modular";
 
-  simpleDev = (fromSource "simple" simpleSrc).dev._mockMkCourseArgs;
-  modularDev = (fromSource "modular" modularSrc).dev._mockMkCourseArgs;
-  modularLive = (fromSource "modular" modularSrc).live._mockMkCourseArgs;
+  simpleDev = (fromSource "simple" simpleSrc dev)._mockMkCourseArgs;
+  modularDev = (fromSource "modular" modularSrc dev)._mockMkCourseArgs;
+  modularLive = (fromSource "modular" modularSrc live)._mockMkCourseArgs;
 
   sorted = builtins.sort builtins.lessThan;
 
   invalidBuilds =
     fixture:
     let
-      built = fromSource fixture (../fixtures/courses-invalid + "/${fixture}");
+      built = fromSource fixture (../fixtures/courses-invalid + "/${fixture}") live;
     in
-    (builtins.tryEval (builtins.deepSeq built.live._mockMkCourseArgs true)).success;
+    (builtins.tryEval (builtins.deepSeq built._mockMkCourseArgs true)).success;
 in
 {
   # ---------- orchestrating: simple course (lessons/) ----------
@@ -107,15 +115,14 @@ in
     expected = "lesson";
   };
 
-  # Node manifest.nix gets the course args plus nodeName; __CHANNEL__ is
-  # substituted like everywhere else.
+  # Node manifest.nix gets the course args plus nodeName.
   testMkCourseSourceLessonManifestArgs = {
     expr = {
       inherit (simpleDev.children."01-first".manifest) name description;
     };
     expected = {
       name = "01-first";
-      description = "first lesson on dev (dev)";
+      description = "first lesson on dev";
     };
   };
 
@@ -172,10 +179,10 @@ in
     ];
   };
 
-  # Lesson pages see the lesson as manifest, plus the course and channel.
+  # Lesson pages see the lesson as manifest, plus the course and env.
   testMkCourseSourceLessonPageRendered = {
     expr = simpleDev.children."01-first".contentFiles."01-overview.md".text;
-    expected = "Lesson First of DEV: Simple Course (dev)\n";
+    expected = "Lesson First of [DEV] Simple Course (dev)\n";
   };
 
   # Blocks resolve in the lesson's directory; partials
@@ -189,7 +196,7 @@ in
       apt-get install -y foo
       ```
 
-      Questions about DEV: Simple Course? Ask the author.
+      Questions about [DEV] Simple Course? Ask the author.
       Lesson-level partial for First
     '';
   };
@@ -222,7 +229,7 @@ in
 
   testMkCourseSourceRootBody = {
     expr = simpleDev.body;
-    expected = "# DEV: Simple Course\n";
+    expected = "# [DEV] Simple Course\n";
   };
 
   testMkCourseSourceRootStatic = {
@@ -232,7 +239,7 @@ in
 
   testMkCourseSourceRootTitlePrefixed = {
     expr = simpleDev.manifest.title;
-    expected = "DEV: Simple Course";
+    expected = "[DEV] Simple Course";
   };
 
   # Like tutorials: the slug moves to .content-name, out of the header.
@@ -340,36 +347,26 @@ in
     expected = false;
   };
 
-  # ---------- return shape ----------
+  # ---------- static mode ----------
 
-  testMkCourseReturnsAttrsetKeyedByChannel = {
-    expr = builtins.sort builtins.lessThan (builtins.attrNames built);
-    expected = [
-      "dev"
-      "live"
-    ];
-  };
-
-  testMkCourseEachEntryIsABuilderCall = {
-    expr = built.dev._kind;
+  testMkCourseIsABuilderCall = {
+    expr = (build dev)._kind;
     expected = "recorded-mkCourse";
   };
 
-  # ---------- root manifest: standard channel transforms ----------
-
-  testMkCourseRootDevNameLifted = {
+  testMkCourseRootDevName = {
     expr = devArgs.manifest.name;
-    expected = "khtw.dev";
+    expected = "hard-way-dev";
   };
 
-  testMkCourseRootLiveNameLifted = {
+  testMkCourseRootLiveName = {
     expr = liveArgs.manifest.name;
-    expected = "khtw";
+    expected = "hard-way";
   };
 
   testMkCourseRootDevTitlePrefixed = {
     expr = devArgs.manifest.title;
-    expected = "DEV: Kubernetes the Hard Way";
+    expected = "[DEV] Kubernetes the Hard Way";
   };
 
   testMkCourseRootLiveTitleUnchanged = {
@@ -377,18 +374,14 @@ in
     expected = "Kubernetes the Hard Way";
   };
 
-  testMkCourseRootChannelsStripped = {
-    expr = devArgs.manifest ? channels;
+  testMkCourseRootPublicStripped = {
+    expr = liveArgs.manifest ? public;
     expected = false;
   };
 
   testMkCourseLivePublicHasTopLevelAccessControl = {
     expr = liveArgs.manifest.accessControl;
-    expected = {
-      canList = [ "anyone" ];
-      canRead = [ "anyone" ];
-      canStart = [ "anyone" ];
-    };
+    expected = content.publicAccessControl;
   };
 
   testMkCourseDevNoAccessControl = {
@@ -396,52 +389,26 @@ in
     expected = false;
   };
 
-  # ---------- children: __CHANNEL__ substitution throughout ----------
-
-  # Module manifest (one level deep).
-  testMkCourseChildModuleManifestSubstituted = {
-    expr = devArgs.children."01-module".manifest.description;
-    expected = "# Module for dev";
+  testMkCoursePreviewAccessControl = {
+    expr = previewArgs.manifest.accessControl;
+    expected = preview.accessControl;
   };
 
-  # Lesson manifest (two levels deep).
-  testMkCourseChildLessonManifestSubstituted = {
-    expr = devArgs.children."01-module".children."01-lesson".manifest.description;
-    expected = "see oci://x:dev for details";
-  };
-
-  # Lesson contentFiles attrset values also walked.
-  testMkCourseChildLessonContentFilesSubstituted = {
-    expr = devArgs.children."01-module".children."01-lesson".contentFiles."notes.md";
-    expected = "notes for dev channel";
-  };
-
-  # Children's titles pass through as-authored, the platform doesn't prefix
-  # module/lesson titles for non-live, only the root course title.
-  testMkCourseChildTitleNotPrefixed = {
-    expr = devArgs.children."01-module".manifest.title;
-    expected = "Module One";
-  };
-
-  testMkCourseGrandchildTitleNotPrefixed = {
-    expr = devArgs.children."01-module".children."01-lesson".manifest.title;
-    expected = "Lesson One";
-  };
-
-  # Kind on children is preserved (they author their own; root gets
-  # injected by core).
-  testMkCourseChildKindPreserved = {
-    expr = devArgs.children."01-module".manifest.kind;
-    expected = "module";
+  # The children tree passes through as given: no title prefix, no
+  # rendering, on any level.
+  testMkCourseChildrenPassThrough = {
+    expr = devArgs.children;
+    expected = childrenTree;
   };
 
   # ---------- error cases ----------
 
-  testMkCourseMissingChannelsThrows = {
+  testMkCourseRejectsShortTitle = {
     expr =
       (builtins.tryEval (
         builtins.deepSeq (contentR.mkCourse {
-          name = "c";
+          name = "hard-way";
+          env = dev;
           manifest = {
             title = "x";
           };

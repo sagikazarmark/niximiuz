@@ -1,16 +1,13 @@
-# Shared channel-iterating orchestrator for content builders. Handles the
-# translation pipeline from authoring-shape input to core-builder calls.
+# Shared orchestrator for content builders. Translates one entry from its
+# authoring shape into a core-builder call for one environment.
 #
-# Static mode (source == null): thin channel iteration. `manifest` or
-# `loadManifest` provides per-channel authoring-shape manifests. Caller-
-# supplied `restArgs` (body, static, rootFiles, ...) forward to the core
-# builder unchanged. `postResolve` lets the caller transform the resolved
-# manifest (e.g. inject accessControl).
+# Static mode (source == null): `manifest` is resolved for the
+# environment; caller-supplied `restArgs` (body, static, rootFiles, ...)
+# forward to the core builder unchanged.
 #
-# Orchestrating mode (source != null): full translation. Per channel,
-# pages in the source are rendered with content.template. `builderArgs`
-# callback produces the full args for the core builder, gets
-# { name, resolved, pages, staticDir }, where
+# Orchestrating mode (source != null): pages in the source are rendered
+# with content.template. `builderArgs` callback produces the full args for
+# the core builder, gets { name, resolved, pages, staticDir }, where
 #   pages.has "solution.md"     whether the source has that file
 #   pages.render "solution.md"  its rendered text
 # `defaultBuilderArgs` captures the tutorial-style shape (manifest minus
@@ -42,6 +39,17 @@ let
     in
     if merged == null then args else args // { rootFiles = merged; };
 
+  # Arguments the builders take that are not the core builder's.
+  builderOnlyArgs = [
+    "env"
+    "source"
+    "templateDirs"
+    "templateFunctions"
+    "data"
+    "nodeManifestArgs"
+    "postResolve"
+  ];
+
   # Default core-builder args for tutorial / training / course. Not used
   # by playground (no body) or challenge (adds solution).
   defaultBuilderArgs =
@@ -68,6 +76,7 @@ let
     {
       source,
       partials,
+      functions,
       vars,
     }:
     {
@@ -76,110 +85,108 @@ let
         rel:
         content.template.renderFile {
           dir = source;
-          inherit partials vars;
+          inherit partials functions vars;
         } (source + "/${rel}");
     };
 
   # templateManifest: a manifest as templates see it.
   templateManifest = manifest: (core.lib.resolve.resolveCover manifest).manifest;
 
-  mkChanneled =
+  # resolve: the authored manifest as published in `env`, and the access
+  # control the environment gives it (null: leave it as authored).
+  resolve =
+    {
+      kind,
+      name,
+      env,
+      manifest,
+    }:
+    {
+      manifest = content.environment.resolveManifest {
+        inherit env;
+        defaultName = name;
+        where = "content.mk${kind} ${name}";
+      } manifest;
+      accessControl = content.environment.accessControlFor env manifest;
+    };
+
+  # mkBuilder: a content builder for one kind.
+  #
+  #   postResolve  { env, accessControl }: resolved: resolved, the kind's
+  #                own last word on the resolved manifest (where access
+  #                control goes, for instance). `env` is the environment's
+  #                view ({ id, isLive }).
+  mkBuilder =
     {
       kind,
       coreBuilder,
-      postResolve ? (_channelConfig: resolved: resolved),
+      postResolve ? (_ctx: resolved: resolved),
       builderArgs ? defaultBuilderArgs,
     }:
     {
       name,
-      manifest ? null,
-      loadManifest ? null,
+      env,
+      manifest,
       source ? null,
       templateDirs ? [ ],
+      templateFunctions ? { },
       data ? { },
       rootFiles ? null,
-      rootFilesFor ? _channel: { },
       ...
     }@args:
     let
-      restArgs = builtins.removeAttrs args [
-        "name"
-        "manifest"
-        "loadManifest"
-        "source"
-        "templateDirs"
-        "data"
-        "rootFilesFor"
-        "manifestArgsFor"
-      ];
+      restArgs = builtins.removeAttrs args builderOnlyArgs;
 
-      getManifest =
-        if loadManifest != null then
-          loadManifest
-        else if manifest != null then
-          _: manifest
-        else
-          throw "content.mk${kind}: manifest or loadManifest is required";
+      r = resolve {
+        inherit
+          kind
+          name
+          env
+          manifest
+          ;
+      };
+      envView = content.environment.view env;
+      finalManifest = postResolve {
+        env = envView;
+        inherit (r) accessControl;
+      } r.manifest;
 
-      probe = getManifest null;
-      channels = probe.channels or (throw "content.mk${kind}: manifest.channels is required");
-      channelNames = builtins.attrNames channels;
-
-      autoStatic = if source != null then (core.discoverAssets source).static else null;
-
-      forChannel =
-        channelName:
-        let
-          raw = getManifest channelName;
-          channelConfig = channels.${channelName};
-          resolved = content.resolveChannelFields channelName raw;
-          finalManifest = postResolve channelConfig resolved;
-
-          pages = templatePages {
-            inherit source;
-            partials = content.template.partialsFrom templateDirs;
-            vars = {
-              channel = channelName;
-              manifest = templateManifest (finalManifest // { inherit kind; });
-              inherit data;
-            };
-          };
-
-          baseArgs =
-            if source == null then
-              # Static mode: forward caller args with postResolve-resolved manifest.
-              restArgs
-              // {
-                inherit name;
-                manifest = finalManifest;
-              }
-            else
-              # Orchestrating mode: hand off to caller's builderArgs, then
-              # merge any caller-provided root sidecars that static mode would
-              # have forwarded directly.
-              applyRootFiles "content.mk${kind}.rootFiles" (builderArgs {
-                inherit name pages;
-                resolved = finalManifest;
-                staticDir = autoStatic;
-              }) rootFiles;
-
-          finalArgs = applyRootFiles "content.mk${kind}.rootFilesFor" baseArgs (rootFilesFor channelName);
-        in
-        coreBuilder finalArgs;
+      pages = templatePages {
+        inherit source;
+        partials = content.template.partialsFrom templateDirs;
+        functions = templateFunctions;
+        vars = {
+          env = envView;
+          manifest = templateManifest (finalManifest // { inherit kind; });
+          inherit data;
+        };
+      };
     in
-    builtins.listToAttrs (
-      map (c: {
-        name = c;
-        value = forChannel c;
-      }) channelNames
+    coreBuilder (
+      if source == null then
+        restArgs
+        // {
+          inherit name;
+          manifest = finalManifest;
+        }
+      else
+        # Orchestrating mode: hand off to the kind's builderArgs, then merge
+        # any caller-provided root sidecars.
+        applyRootFiles "content.mk${kind}.rootFiles" (builderArgs {
+          inherit name pages;
+          resolved = finalManifest;
+          staticDir = (core.discoverAssets source).static;
+        }) rootFiles
     );
 in
 {
   inherit
-    mkChanneled
+    builderOnlyArgs
+    mkBuilder
     defaultBuilderArgs
     applyRootFiles
     templatePages
     templateManifest
+    resolve
     ;
 }

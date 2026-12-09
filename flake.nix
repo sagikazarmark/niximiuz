@@ -55,7 +55,7 @@
         core = import ./lib/core;
 
         # Content-authoring SDK: higher-level interface that translates
-        # channel / templating / access-control concepts down to the core
+        # environment / templating / access-control concepts down to the core
         # output format.
         content =
           { pkgs }:
@@ -85,6 +85,11 @@
       # into `packages.<system>.*`. Equivalent to
       # `(lib.flake { inherit pkgs; }).mkPackages content`.
       mkPackages = { pkgs, content }: (import ./lib/flake { inherit pkgs; }).mkPackages content;
+
+      # The same for one environment's content, such as a preview
+      # (`content.preview { ... }`): `<kind>-<entry>` derivations.
+      mkEnvironmentPackages =
+        { pkgs, content }: (import ./lib/flake { inherit pkgs; }).flattenEnvironment content;
 
       overlays.default = import ./overlay.nix;
 

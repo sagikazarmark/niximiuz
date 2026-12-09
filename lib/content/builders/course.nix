@@ -1,8 +1,8 @@
 # Course content builder.
 #
-# Static mode (no `source`): the caller supplies the `children` tree.
-# Channels are iterated, __CHANNEL__ is substituted throughout the tree,
-# and top-level accessControl is injected for public channels.
+# Static mode (no `source`): the caller supplies the `children` tree,
+# which passes through as given. The root manifest is resolved for the
+# environment, with top-level accessControl when the environment sets one.
 #
 # Orchestrating mode (`source` given, as the directory loader does): the
 # course is read from disk,
@@ -14,7 +14,8 @@
 #
 # and its pages are rendered with content.template. Every module and
 # lesson directory has a manifest.nix: a plain attrset, or a function of
-# the course manifest's args plus `nodeName` (its directory name). `kind`
+# the course manifest's args (`nodeManifestArgs`) plus `nodeName` (its
+# directory name). `kind`
 # is set from the node's position; `name` and `slug`, which the platform
 # requires, default to the directory name with and without its number
 # prefix. A lesson publishes its numbered pages (`01-overview.md`, ...)
@@ -23,7 +24,7 @@
 # `index.md` is rejected below the course root, as are pages directly in a
 # module.
 #
-# Templates see `@channel@`, `@course.*@` (the root manifest), `@data.*@`,
+# Templates see `@env.*@`, `@course.*@` (the root manifest), `@data.*@`,
 # `@manifest.*@` (the page's own node: the course on index.md, the lesson
 # on lesson pages) and, in a modular course, `@module.*@`. A lesson's
 # `templates/` adds to (and overrides) the course's partials, and its
@@ -137,75 +138,50 @@ let
   flattenTree =
     nodes: builtins.concatMap (n: [ n ] ++ flattenTree n.children) (builtins.attrValues nodes);
 
-  # Top-level accessControl for public channels (playgrounds nest it under
-  # manifest.playground instead).
+  # Top-level accessControl, when the environment gives one (playgrounds
+  # nest it under manifest.playground instead).
   withAccessControl =
-    channelConfig: resolved:
-    if content.isChannelPublic channelConfig then
-      resolved // { accessControl = content.publicAccessControl; }
-    else
-      resolved;
+    accessControl: resolved:
+    if accessControl != null then resolved // { inherit accessControl; } else resolved;
 in
 {
   mkCourse =
     args@{
       name,
-      manifest ? null,
-      loadManifest ? null,
+      env,
+      manifest,
       children ? { },
       rootFiles ? null,
       # Orchestrating-mode args.
       source ? null,
       templateDirs ? [ ],
+      templateFunctions ? { },
       data ? { },
-      rootFilesFor ? _channel: { },
       # Args for module/lesson manifest.nix functions (the collector passes
       # the same args the course's own manifest.nix gets).
-      manifestArgsFor ? channel: { inherit name channel; },
+      nodeManifestArgs ? {
+        inherit name;
+        env = content.environment.view env;
+      },
       ...
     }:
     let
-      # Drop builder-only args so they don't leak to core.mkCourse.
-      restArgs = builtins.removeAttrs args [
-        "loadManifest"
-        "source"
-        "templateDirs"
-        "data"
-        "rootFilesFor"
-        "manifestArgsFor"
-      ];
+      restArgs = builtins.removeAttrs args common.builderOnlyArgs;
 
       fail = msg: throw "content.mkCourse ${name}: ${msg}";
 
-      getManifest =
-        if loadManifest != null then
-          loadManifest
-        else if manifest != null then
-          _: manifest
-        else
-          fail "manifest or loadManifest is required";
-
-      probe = getManifest null;
-      channels = probe.channels or (fail "manifest.channels is required");
-
-      resolveRoot =
-        channelName:
-        withAccessControl channels.${channelName} (
-          content.resolveChannelFields channelName (getManifest channelName)
-        );
+      r = common.resolve {
+        kind = "Course";
+        inherit name env manifest;
+      };
+      resolved = withAccessControl r.accessControl r.manifest;
 
       # ---------- static mode ----------
 
-      forChannelStatic =
-        channelName:
-        core.mkCourse (
-          restArgs
-          // {
-            inherit name;
-            manifest = resolveRoot channelName;
-            children = content.substituteChannel channelName children;
-          }
-        );
+      staticArgs = restArgs // {
+        inherit name children;
+        manifest = resolved;
+      };
 
       # ---------- orchestrating mode ----------
 
@@ -213,12 +189,12 @@ in
       treeNodes = flattenTree tree;
 
       loadNodeManifest =
-        channelName: node:
+        node:
         let
           imported = import (source + "/${node.rel}/manifest.nix");
           raw =
             if builtins.isFunction imported then
-              imported (manifestArgsFor channelName // { nodeName = baseNameOf node.rel; })
+              imported (nodeManifestArgs // { nodeName = baseNameOf node.rel; })
             else
               imported;
           authoredKind = raw.kind or node.kind;
@@ -227,113 +203,86 @@ in
           fail "${node.rel}/manifest.nix: kind is \"${authoredKind}\", but this directory holds a ${node.kind}"
         else
           # Defaulted here as well as in core so templates see them.
-          content.substituteChannel channelName (
-            core.courseNodeDefaults (baseNameOf node.rel) raw // { inherit (node) kind; }
-          );
+          core.courseNodeDefaults (baseNameOf node.rel) raw // { inherit (node) kind; };
 
       coursePartials = content.template.partialsFrom templateDirs;
 
-      forChannelSource =
-        channelName:
+      manifests = builtins.listToAttrs (
+        map (node: {
+          name = node.rel;
+          value = loadNodeManifest node;
+        }) treeNodes
+      );
+
+      baseVars = {
+        env = content.environment.view env;
+        course = common.templateManifest (resolved // { kind = "course"; });
+        inherit data;
+      };
+
+      renderIn =
+        dir: partials: vars: path:
+        content.template.renderFile {
+          inherit dir partials vars;
+          functions = templateFunctions;
+        } path;
+
+      # A lesson page, rendered in the lesson's directory with the lesson
+      # as `manifest` (and its module, if any, as `module`).
+      renderPage =
+        node: moduleVars: page:
         let
-          resolved = resolveRoot channelName;
-          rootManifest = resolved // {
-            kind = "course";
-          };
-
-          manifests = builtins.listToAttrs (
-            map (node: {
-              name = node.rel;
-              value = loadNodeManifest channelName node;
-            }) treeNodes
-          );
-
-          baseVars = {
-            channel = channelName;
-            course = common.templateManifest rootManifest;
-            inherit data;
-          };
-
-          # A lesson page, rendered in the lesson's directory with the
-          # lesson as `manifest` (and its module, if any, as `module`).
-          renderPage =
-            node: moduleVars: page:
-            let
-              dir = source + "/${node.rel}";
-            in
-            pkgs.writeText page (
-              content.template.renderFile {
-                inherit dir;
-                partials = coursePartials // content.template.partialsFrom [ (dir + "/templates") ];
-                vars =
-                  baseVars
-                  // moduleVars
-                  // {
-                    manifest = common.templateManifest manifests.${node.rel};
-                  };
-              } (dir + "/${page}")
-            );
-
-          toCoreNodes =
-            moduleVars: nodes:
-            builtins.mapAttrs (
-              _: node:
-              let
-                childModuleVars =
-                  if node.kind == "module" then
-                    { module = common.templateManifest manifests.${node.rel}; }
-                  else
-                    moduleVars;
-              in
-              {
-                manifest = manifests.${node.rel};
-                static = optionalSourceDir source "${node.rel}/static";
-                contentFiles = builtins.listToAttrs (
-                  map (page: {
-                    name = page;
-                    value = renderPage node moduleVars page;
-                  }) node.pages
-                );
-                children = toCoreNodes childModuleVars node.children;
-              }
-            ) nodes;
-
-          rootStatic = optionalDir (source + "/static");
-
-          baseArgs = {
-            inherit name;
-            # Like other kinds: the slug goes to .content-name, not the header.
-            manifest = builtins.removeAttrs resolved [ "name" ];
-            body =
-              if builtins.pathExists (source + "/index.md") then
-                content.template.renderFile {
-                  dir = source;
-                  partials = coursePartials;
-                  vars = baseVars // {
-                    manifest = baseVars.course;
-                  };
-                } (source + "/index.md")
-              else
-                "";
-            static = rootStatic;
-            children = toCoreNodes { } tree;
-            rootFiles = {
-              ".content-name" = pkgs.writeText "content-name" resolved.name;
-            };
-          };
-
-          withCallerRootFiles = common.applyRootFiles "content.mkCourse.rootFiles" baseArgs rootFiles;
+          dir = source + "/${node.rel}";
         in
-        core.mkCourse (
-          common.applyRootFiles "content.mkCourse.rootFilesFor" withCallerRootFiles (rootFilesFor channelName)
+        pkgs.writeText page (
+          renderIn dir (coursePartials // content.template.partialsFrom [ (dir + "/templates") ]) (
+            baseVars
+            // moduleVars
+            // {
+              manifest = common.templateManifest manifests.${node.rel};
+            }
+          ) (dir + "/${page}")
         );
 
-      forChannel = if source == null then forChannelStatic else forChannelSource;
+      toCoreNodes =
+        moduleVars: nodes:
+        builtins.mapAttrs (
+          _: node:
+          let
+            childModuleVars =
+              if node.kind == "module" then
+                { module = common.templateManifest manifests.${node.rel}; }
+              else
+                moduleVars;
+          in
+          {
+            manifest = manifests.${node.rel};
+            static = optionalSourceDir source "${node.rel}/static";
+            contentFiles = builtins.listToAttrs (
+              map (page: {
+                name = page;
+                value = renderPage node moduleVars page;
+              }) node.pages
+            );
+            children = toCoreNodes childModuleVars node.children;
+          }
+        ) nodes;
+
+      sourceArgs = common.applyRootFiles "content.mkCourse.rootFiles" {
+        inherit name;
+        # Like other kinds: the slug goes to .content-name, not the header.
+        manifest = builtins.removeAttrs resolved [ "name" ];
+        body =
+          if builtins.pathExists (source + "/index.md") then
+            renderIn source coursePartials (baseVars // { manifest = baseVars.course; }) (source + "/index.md")
+          else
+            "";
+        static = optionalDir (source + "/static");
+        children = toCoreNodes { } tree;
+        rootFiles = {
+          ".content-name" = pkgs.writeText "content-name" resolved.name;
+        };
+      } rootFiles;
     in
-    builtins.listToAttrs (
-      map (c: {
-        name = c;
-        value = forChannel c;
-      }) (builtins.attrNames channels)
-    );
+    core.mkCourse (if source == null then staticArgs else sourceArgs);
 }
