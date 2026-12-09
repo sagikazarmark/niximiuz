@@ -44,7 +44,7 @@ let
     inherit (tutorial) mkTutorial checkTutorialManifest;
     inherit (challenge) mkChallenge checkChallengeManifest;
     inherit (training) mkTraining checkTrainingManifest;
-    inherit (course) mkCourse checkCourseManifest;
+    inherit (course) mkCourse checkCourseManifest courseNodeDefaults;
     inherit (vendor) mkVendor checkVendorManifest;
 
     lib = {

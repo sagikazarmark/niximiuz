@@ -35,15 +35,15 @@ let
       manifest = {
         kind = "module";
         title = "Module One";
+        description = "# Module for __CHANNEL__";
       };
-      body = "# Module body for __CHANNEL__";
       children = {
         "01-lesson" = {
           manifest = {
             kind = "lesson";
             title = "Lesson One";
+            description = "see oci://x:__CHANNEL__ for details";
           };
-          body = "see oci://x:__CHANNEL__ for details";
           contentFiles = {
             "notes.md" = "notes for __CHANNEL__ channel";
           };
@@ -60,8 +60,274 @@ let
 
   devArgs = built.dev._mockMkCourseArgs;
   liveArgs = built.live._mockMkCourseArgs;
+
+  # ---------- orchestrating mode (source tree on disk) ----------
+
+  # Stub labx: the "rendered" tree is the source dir itself, so root
+  # index.md can be read; page references are only checked as strings
+  # (they point into the labx output layout, which strips lessons/ and
+  # modules/). tests/integration-course.nix covers real labx output.
+  stubRender =
+    { source, ... }:
+    {
+      outPath = toString source;
+    };
+
+  courseBuilder = import ../../lib/content/builders/course.nix {
+    core = recordingCore;
+    content = contentR // {
+      renderWithLabx = stubRender;
+    };
+    pkgs = mockPkgs;
+  };
+
+  fromSource =
+    name: dir:
+    courseBuilder.mkCourse {
+      inherit name;
+      source = dir;
+      loadManifest = channel: import (dir + "/manifest.nix") { inherit name channel; };
+    };
+
+  fixtures = ../fixtures/content/courses;
+  simpleSrc = fixtures + "/simple";
+  modularSrc = fixtures + "/modular";
+
+  simpleDev = (fromSource "simple" simpleSrc).dev._mockMkCourseArgs;
+  modularDev = (fromSource "modular" modularSrc).dev._mockMkCourseArgs;
+  modularLive = (fromSource "modular" modularSrc).live._mockMkCourseArgs;
+
+  sorted = builtins.sort builtins.lessThan;
+
+  invalidBuilds =
+    fixture:
+    let
+      built = fromSource fixture (../fixtures/courses-invalid + "/${fixture}");
+    in
+    (builtins.tryEval (builtins.deepSeq built.live._mockMkCourseArgs true)).success;
 in
 {
+  # ---------- orchestrating: simple course (lessons/) ----------
+
+  testMkCourseSourceSimpleLessons = {
+    expr = sorted (builtins.attrNames simpleDev.children);
+    expected = [
+      "01-first"
+      "02-second"
+    ];
+  };
+
+  testMkCourseSourceLessonKindInjected = {
+    expr = simpleDev.children."02-second".manifest.kind;
+    expected = "lesson";
+  };
+
+  # Node manifest.nix gets the course args plus nodeName; __CHANNEL__ is
+  # substituted like everywhere else.
+  testMkCourseSourceLessonManifestArgs = {
+    expr = {
+      inherit (simpleDev.children."01-first".manifest) name description;
+    };
+    expected = {
+      name = "01-first";
+      description = "first lesson on dev (dev)";
+    };
+  };
+
+  # The platform requires a name on every module and lesson; it defaults
+  # to the directory name.
+  testMkCourseSourceLessonNameDefaultsToDir = {
+    expr = simpleDev.children."02-second".manifest.name;
+    expected = "02-second";
+  };
+
+  testMkCourseSourceModuleNameDefaultsToDir = {
+    expr = modularDev.children."01-intro".manifest.name;
+    expected = "01-intro";
+  };
+
+  # slug (also required) defaults to the name minus its number prefix.
+  testMkCourseSourceLessonSlugDefault = {
+    expr = simpleDev.children."02-second".manifest.slug;
+    expected = "second";
+  };
+
+  testMkCourseSourceModuleSlugDefault = {
+    expr = modularDev.children."01-intro".manifest.slug;
+    expected = "intro";
+  };
+
+  testMkCourseSourceAuthoredSlugKept = {
+    expr = {
+      inherit (modularDev.children."02-deep".children."01-first".manifest) name slug;
+    };
+    expected = {
+      name = "01-first";
+      slug = "going-deeper";
+    };
+  };
+
+  # Plain-attrset node manifests work too.
+  testMkCourseSourceLessonPlainManifest = {
+    expr = simpleDev.children."02-second".manifest.title;
+    expected = "Second";
+  };
+
+  testMkCourseSourceLessonTitleNotPrefixed = {
+    expr = simpleDev.children."01-first".manifest.title;
+    expected = "First";
+  };
+
+  # Only numbered pages are published; NOTES.md stays behind.
+  testMkCourseSourceLessonPages = {
+    expr = sorted (builtins.attrNames simpleDev.children."01-first".contentFiles);
+    expected = [
+      "01-overview.md"
+      "02-details.md"
+    ];
+  };
+
+  # Pages come from the labx output, where lessons/ is stripped.
+  testMkCourseSourceLessonPageFromRendered = {
+    expr = simpleDev.children."01-first".contentFiles."01-overview.md";
+    expected = "${toString simpleSrc}/01-first/01-overview.md";
+  };
+
+  testMkCourseSourceLessonStatic = {
+    expr = simpleDev.children."01-first".static == simpleSrc + "/lessons/01-first/static";
+    expected = true;
+  };
+
+  testMkCourseSourceLessonNoStatic = {
+    expr = simpleDev.children."02-second".static;
+    expected = null;
+  };
+
+  testMkCourseSourceLessonHasNoBody = {
+    expr = simpleDev.children."01-first" ? body;
+    expected = false;
+  };
+
+  testMkCourseSourceRootBody = {
+    expr = simpleDev.body;
+    expected = "# {{ .Manifest.Title }}\n";
+  };
+
+  testMkCourseSourceRootStatic = {
+    expr = simpleDev.static == simpleSrc + "/static";
+    expected = true;
+  };
+
+  testMkCourseSourceRootTitlePrefixed = {
+    expr = simpleDev.manifest.title;
+    expected = "DEV: Simple Course";
+  };
+
+  # Like tutorials: the slug moves to .content-name, out of the header.
+  testMkCourseSourceRootNameNotInHeader = {
+    expr = simpleDev.manifest ? name;
+    expected = false;
+  };
+
+  testMkCourseSourceRootContentName = {
+    expr = simpleDev.rootFiles ? ".content-name";
+    expected = true;
+  };
+
+  # ---------- orchestrating: modular course (modules/) ----------
+
+  testMkCourseSourceModules = {
+    expr = sorted (builtins.attrNames modularDev.children);
+    expected = [
+      "01-intro"
+      "02-deep"
+    ];
+  };
+
+  testMkCourseSourceModuleKind = {
+    expr = modularDev.children."01-intro".manifest.kind;
+    expected = "module";
+  };
+
+  # An authored kind that matches its position is fine.
+  testMkCourseSourceModuleAuthoredKind = {
+    expr = modularDev.children."02-deep".manifest.kind;
+    expected = "module";
+  };
+
+  testMkCourseSourceModuleLessons = {
+    expr = sorted (builtins.attrNames modularDev.children."02-deep".children);
+    expected = [ "01-first" ];
+  };
+
+  # Module dirs hold lessons; static/ is not one.
+  testMkCourseSourceModuleStaticIsNotALesson = {
+    expr = modularDev.children."02-deep".static == modularSrc + "/modules/02-deep/static";
+    expected = true;
+  };
+
+  testMkCourseSourceModuleHasNoPages = {
+    expr = modularDev.children."01-intro".contentFiles or { };
+    expected = { };
+  };
+
+  testMkCourseSourceModularLessonPageFromRendered = {
+    expr = modularDev.children."02-deep".children."01-first".contentFiles."01-overview.md";
+    expected = "${toString modularSrc}/02-deep/01-first/01-overview.md";
+  };
+
+  testMkCourseSourceModularLessonKind = {
+    expr = modularDev.children."01-intro".children."01-welcome".manifest.kind;
+    expected = "lesson";
+  };
+
+  testMkCourseSourcePublicAccessControl = {
+    expr = modularLive.manifest ? accessControl;
+    expected = true;
+  };
+
+  testMkCourseSourcePublicAccessControlRootOnly = {
+    expr = modularLive.children."01-intro".manifest ? accessControl;
+    expected = false;
+  };
+
+  # ---------- orchestrating: invalid layouts ----------
+
+  testMkCourseSourceValidLayoutBuilds = {
+    expr = (builtins.tryEval (builtins.deepSeq simpleDev true)).success;
+    expected = true;
+  };
+
+  testMkCourseSourceRejectsLessonsAndModules = {
+    expr = invalidBuilds "both";
+    expected = false;
+  };
+
+  testMkCourseSourceRejectsLessonIndex = {
+    expr = invalidBuilds "lesson-index";
+    expected = false;
+  };
+
+  testMkCourseSourceRejectsModuleIndex = {
+    expr = invalidBuilds "module-index";
+    expected = false;
+  };
+
+  testMkCourseSourceRejectsModulePage = {
+    expr = invalidBuilds "module-page";
+    expected = false;
+  };
+
+  testMkCourseSourceRejectsMissingNodeManifest = {
+    expr = invalidBuilds "missing-manifest";
+    expected = false;
+  };
+
+  testMkCourseSourceRejectsWrongKind = {
+    expr = invalidBuilds "wrong-kind";
+    expected = false;
+  };
+
   # ---------- return shape ----------
 
   testMkCourseReturnsAttrsetKeyedByChannel = {
@@ -120,15 +386,15 @@ in
 
   # ---------- children: __CHANNEL__ substitution throughout ----------
 
-  # Module body (one level deep).
-  testMkCourseChildModuleBodySubstituted = {
-    expr = devArgs.children."01-module".body;
-    expected = "# Module body for dev";
+  # Module manifest (one level deep).
+  testMkCourseChildModuleManifestSubstituted = {
+    expr = devArgs.children."01-module".manifest.description;
+    expected = "# Module for dev";
   };
 
-  # Lesson body (two levels deep).
-  testMkCourseChildLessonBodySubstituted = {
-    expr = devArgs.children."01-module".children."01-lesson".body;
+  # Lesson manifest (two levels deep).
+  testMkCourseChildLessonManifestSubstituted = {
+    expr = devArgs.children."01-module".children."01-lesson".manifest.description;
     expected = "see oci://x:dev for details";
   };
 

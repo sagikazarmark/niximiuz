@@ -164,6 +164,14 @@ pkgs.runCommand "niximiuz-integration"
       || fail "course: module 00-index.md missing"
     grep -q '^kind: module$' "$course/content/01-module/00-index.md" \
       || fail "course: module kind not carried through"
+    grep -q '^name: 01-module$' "$course/content/01-module/00-index.md" \
+      || fail "course: module name should default to its directory"
+    grep -q '^name: 01-lesson$' "$course/content/01-module/01-lesson/00-index.md" \
+      || fail "course: lesson name should default to its directory"
+    grep -q '^slug: module$' "$course/content/01-module/00-index.md" \
+      || fail "course: module slug should default to its name minus the number"
+    grep -q '^slug: lesson$' "$course/content/01-module/01-lesson/00-index.md" \
+      || fail "course: lesson slug should default to its name minus the number"
     [ -f "$course/content/01-module/01-lesson/00-index.md" ] \
       || fail "course: lesson 00-index.md missing"
     [ -f "$course/content/01-module/01-lesson/01-overview.md" ] \

@@ -1,0 +1,90 @@
+# End-to-end course builds from source trees: the directory loader plus a
+# real `labx render` over tests/fixtures/content/courses. Covers what the
+# unit tests stub out: labx's output layout (lessons/ and modules/ are
+# stripped) and the per-node manifest.yaml that feeds lesson templates
+# their .Manifest / .Module / .Course.
+{ pkgs, core }:
+let
+  collectors = (import ../lib/loaders).content.mkCollectors {
+    perKind.courses = core.content.mkCourse;
+    inherit core;
+    manifestArgs = name: _path: channel: { inherit name channel; };
+    templateDirs = _path: [ ];
+    data = _name: _path: { };
+  };
+
+  courses = collectors.courses ./fixtures/content/courses;
+in
+pkgs.runCommand "niximiuz-integration-course"
+  {
+    simpleDev = courses.simple.dev;
+    modularLive = courses.modular.live;
+  }
+  ''
+    fail() { echo "course-integration: $1" >&2; exit 1; }
+
+    # Succeeds when nothing but blank lines follows the closing ---.
+    headerOnly() { awk 'n >= 2 && NF { exit 1 } /^---$/ { n++ }' "$1"; }
+
+    # =====================================================================
+    # Simple course: lessons/<lesson> → content/<lesson>
+    # =====================================================================
+
+    s="$simpleDev/content"
+
+    [ "$(cat "$simpleDev/.content-name")" = simple-dev ] \
+      || fail "simple: .content-name should hold the channel slug"
+    grep -q '^kind: course$' "$s/index.md" || fail "simple: root kind missing"
+    grep -q '^title: .DEV: Simple Course.$' "$s/index.md" \
+      || fail "simple: root title should be DEV-prefixed"
+    ! grep -q '^name:' "$s/index.md" || fail "simple: slug leaked into the root header"
+    grep -q '^# DEV: Simple Course$' "$s/index.md" \
+      || fail "simple: root body not rendered through labx"
+    [ ! -e "$s/plan.md" ] || fail "simple: root author notes published"
+    [ ! -e "$s/lessons" ] || fail "simple: lessons/ prefix not stripped"
+
+    l="$s/01-first"
+    grep -q '^kind: lesson$' "$l/00-index.md" || fail "simple: lesson kind missing"
+    grep -q '^name: 01-first$' "$l/00-index.md" || fail "simple: nodeName not passed"
+    grep -q '^title: First$' "$l/00-index.md" || fail "simple: lesson title should not be prefixed"
+    grep -q '^description: first lesson on dev (dev)$' "$l/00-index.md" \
+      || fail "simple: lesson manifest not channel-resolved"
+    headerOnly "$l/00-index.md" || fail "simple: lesson 00-index.md should be header-only"
+    [ "$(cat "$l/01-overview.md")" = "Lesson First of DEV: Simple Course (dev)" ] \
+      || fail "simple: lesson page did not get the lesson's template data: $(cat "$l/01-overview.md")"
+    [ -f "$l/02-details.md" ] || fail "simple: second page missing"
+    [ ! -e "$l/NOTES.md" ] || fail "simple: lesson author notes published"
+    [ ! -e "$l/resources" ] || fail "simple: lesson resources/ published"
+    [ -f "$l/__static__/.keep" ] || fail "simple: lesson static/ not copied"
+    [ -f "$s/02-second/01-overview.md" ] || fail "simple: plain-attrset lesson missing"
+    grep -q '^name: 02-second$' "$s/02-second/00-index.md" \
+      || fail "simple: lesson name should default to its directory"
+    grep -q '^slug: second$' "$s/02-second/00-index.md" \
+      || fail "simple: lesson slug should default to its name minus the number"
+
+    # =====================================================================
+    # Modular course: modules/<module>/<lesson> → content/<module>/<lesson>
+    # =====================================================================
+
+    m="$modularLive/content"
+
+    grep -q '^accessControl:' "$m/index.md" || fail "modular: public live course lacks accessControl"
+    grep -q '^kind: module$' "$m/01-intro/00-index.md" || fail "modular: module kind missing"
+    grep -q '^name: 01-intro$' "$m/01-intro/00-index.md" \
+      || fail "modular: module name should default to its directory"
+    grep -q '^slug: intro$' "$m/01-intro/00-index.md" \
+      || fail "modular: module slug should default to its name minus the number"
+    grep -q '^slug: going-deeper$' "$m/02-deep/01-first/00-index.md" \
+      || fail "modular: authored lesson slug should be kept"
+    headerOnly "$m/01-intro/00-index.md" || fail "modular: module 00-index.md should be header-only"
+    [ ! -e "$m/01-intro/OUTLINE.md" ] || fail "modular: module author notes published"
+    [ ! -e "$m/modules" ] || fail "modular: modules/ prefix not stripped"
+    [ "$(cat "$m/01-intro/01-welcome/01-overview.md")" = "Lesson Welcome in module Intro" ] \
+      || fail "modular: lesson page did not get module template data: $(cat "$m/01-intro/01-welcome/01-overview.md")"
+    grep -q '^kind: lesson$' "$m/01-intro/01-welcome/00-index.md" || fail "modular: lesson kind missing"
+    [ -f "$m/02-deep/__static__/.keep" ] || fail "modular: module static/ not copied"
+    [ ! -e "$m/02-deep/static" ] || fail "modular: module static/ treated as a lesson"
+    [ -f "$m/02-deep/01-first/__static__/.keep" ] || fail "modular: lesson static/ not copied"
+
+    touch $out
+  ''

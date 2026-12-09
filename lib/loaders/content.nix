@@ -70,7 +70,8 @@ let
 
   # mkCollectors: compose a set of flavor builders into repo-walking
   # loaders. Given a `perKind` map of flavor builders (each takes
-  # `{ name, source, loadManifest, templateDirs, data }` and returns
+  # `{ name, source, loadManifest, manifestArgsFor, templateDirs, data,
+  # rootFilesFor }` and returns
   # per-channel outputs), produces the same keys as
   # `baseDir -> { <entry> = <per-channel-drvs>; ... }` functions.
   #
@@ -102,6 +103,9 @@ let
             templateDirs = templateDirs path;
             data = data name path;
             rootFilesFor = channel: extraRootFiles name path channel;
+            # For builders that load more manifest.nix files below the
+            # entry (course modules and lessons).
+            manifestArgsFor = channel: manifestArgs name path channel;
           };
       }
     ) perKind;

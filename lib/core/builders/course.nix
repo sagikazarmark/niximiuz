@@ -11,35 +11,72 @@
   ...
 }:
 let
-  # Recursive assembler. Cover resolution applies at every level.
-  buildNode =
-    outPath: isRoot: node:
+  # The platform's course shape: course → module → lesson, or course →
+  # lesson. Nothing nests deeper.
+  maxDepth = 2;
+
+  # courseNodeDefaults: the platform requires `name` and `slug` on every
+  # module and lesson. name defaults to the node's directory name
+  # ("03-metric-types"), slug to the name minus its number prefix
+  # ("metric-types"). Authored values win; an authored name feeds the slug.
+  courseNodeDefaults =
+    dirName: manifest:
     let
+      name = manifest.name or dirName;
+      numbered = builtins.match "[0-9]+-(.+)" name;
+    in
+    {
+      inherit name;
+      slug = if numbered == null then name else builtins.head numbered;
+    }
+    // manifest;
+
+  # Recursive assembler. Cover resolution applies at every level.
+  # `label` is the node's path below the course root: for error messages,
+  # and its last segment is the node's directory (see courseNodeDefaults).
+  buildNode =
+    outPath: depth: label: node:
+    let
+      isRoot = depth == 0;
       indexName = if isRoot then "index.md" else "00-index.md";
+
+      # Module/lesson 00-index.md is header-only on the platform: text
+      # there would be published but never shown.
+      checkedNode =
+        if depth > maxDepth then
+          throw "mkCourse: ${label}: courses nest at most ${toString maxDepth} levels (course → module → lesson)"
+        else if !isRoot && node ? body then
+          throw "mkCourse: ${label}: body is not supported below the course root (00-index.md is header-only); put the text in a numbered page via contentFiles, e.g. \"01-overview.md\""
+        else
+          node;
 
       # Reserved: builder-owned files at this node + every child directory
       # name (children land as subdirs and must not be shadowed).
-      children = node.children or { };
+      children = checkedNode.children or { };
       childNames = builtins.attrNames children;
-      ctx = if isRoot then "mkCourse.contentFiles" else "mkCourse.children.<node>.contentFiles";
+      ctx = if isRoot then "mkCourse.contentFiles" else "mkCourse.children.${label}.contentFiles";
       checkedContentFiles = assertNoReservedNames ctx (
         [
           indexName
           "__static__"
         ]
         ++ childNames
-      ) (node.contentFiles or null);
+      ) (checkedNode.contentFiles or null);
 
-      coverRes = resolveCover node.manifest;
+      # The root's name is the caller's; modules and lessons get defaults.
+      nodeManifest =
+        if isRoot then checkedNode.manifest else courseNodeDefaults (baseNameOf label) checkedNode.manifest;
+
+      coverRes = resolveCover nodeManifest;
 
       indexFile = writeFrontMatter {
         frontmatter = coverRes.manifest;
-        body = node.body or "";
+        body = checkedNode.body or "";
         name = indexName;
       };
 
       staticLine = makeFilesCmdsMulti [
-        (node.static or null)
+        (checkedNode.static or null)
         coverRes.coverSources
       ] "${outPath}/__static__";
 
@@ -49,9 +86,10 @@ let
           childName:
           let
             childPath = "${outPath}/${childName}";
+            childLabel = if isRoot then childName else "${label}/${childName}";
           in
-          "mkdir -p ${childPath}\n" + buildNode childPath false children.${childName}
-        ) (builtins.attrNames children)
+          "mkdir -p ${childPath}\n" + buildNode childPath (depth + 1) childLabel children.${childName}
+        ) childNames
       );
     in
     builtins.concatStringsSep "\n" [
@@ -63,6 +101,8 @@ let
     ];
 in
 {
+  inherit courseNodeDefaults;
+
   # mkCourse: assemble a course output tree.
   #
   # Output layout (root):
@@ -72,8 +112,12 @@ in
   #   $out/content/<file>: from root's `contentFiles`
   #   $out/<file>: from `rootFiles`
   #
-  # Children recursively accept { manifest, body?, static?, contentFiles?,
+  # Children recursively accept { manifest, static?, contentFiles?,
   # children? }; each child subtree emits 00-index.md in its directory.
+  # That file is header-only (the platform shows no text there), so
+  # children take no `body`: page text goes in numbered contentFiles
+  # ("01-overview.md", ...). At most two levels: module → lesson. A
+  # child's `name` and `slug` default from its key (see courseNodeDefaults).
   # Cover resolution applies at every node.
   #
   # File-spec params (static, contentFiles, rootFiles) accept the same
@@ -99,7 +143,7 @@ in
       checkedRootFiles = assertNoReservedNames "mkCourse.rootFiles" [ "content" ] rootFiles;
       rootFileCmds = makeFilesCmds checkedRootFiles "$out";
 
-      contentTree = buildNode "$out/content" true {
+      contentTree = buildNode "$out/content" 0 "" {
         manifest = rootManifest;
         inherit
           body

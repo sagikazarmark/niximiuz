@@ -35,6 +35,9 @@ in
   #   templateDirs, list of global template directories (default: [])
   #   data: attrset of data files; each key → <key>.json exposed
   #                  as {{ .Extra.<key> }} in templates (default: {})
+  #   nodeManifests: { "<dir below source>" = manifest; }, written as
+  #                  <dir>/manifest.yaml. Courses use it so labx sees
+  #                  each module's and lesson's manifest (default: {})
   renderWithLabx =
     {
       name,
@@ -43,6 +46,7 @@ in
       source,
       templateDirs ? [ ],
       data ? { },
+      nodeManifests ? { },
     }:
     let
       # Resolve cover markers before serializing. labx expects cover to be
@@ -54,11 +58,25 @@ in
 
       manifestFile = yamlFormat.generate "manifest.yaml" resolvedManifest;
 
+      # Template data only: covers become their __static__ path (a cover
+      # marker attrset would not decode as labx's string field); the core
+      # builder copies the cover files itself.
+      nodeManifestCmds = builtins.concatStringsSep "\n" (
+        map (
+          dir:
+          let
+            file = yamlFormat.generate "manifest.yaml" (resolveCover nodeManifests.${dir}).manifest;
+          in
+          "mkdir -p $out/${dir} && cp ${file} $out/${dir}/manifest.yaml"
+        ) (builtins.attrNames nodeManifests)
+      );
+
       preparedSource = pkgs.runCommand "prepared-${name}-${channel}" { } ''
         mkdir -p $out
         cp -r ${source}/. $out/
         chmod -R u+w $out
         cp ${manifestFile} $out/manifest.yaml
+        ${nodeManifestCmds}
         ${coverCmds}
       '';
 
