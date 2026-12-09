@@ -319,8 +319,12 @@ page-url kind name:
         fi
         ;;
       *)
-        labctl content list --kind "$kind" \
-          | NAME="{{ name }}" yq -r ".${kind}s[] | select(.name == strenv(NAME)) | .pageUrl"
+        # Fetched by name: listings leave out content the platform
+        # considers incomplete (a course without a category, say), which
+        # still exists and can't be created again.
+        if content=$(labctl api "/${kind}s/{{ name }}" 2>/dev/null); then
+          jq -r '.pageUrl // empty' <<<"$content"
+        fi
         ;;
     esac
 
