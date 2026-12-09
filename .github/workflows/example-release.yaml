@@ -1,0 +1,94 @@
+name: Example release
+
+# Starts one "Example release content" run per changed example content item, so
+# each one gets its own approval for live and its own concurrency group.
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - example/**
+
+permissions:
+  contents: read
+
+defaults:
+  run:
+    working-directory: example
+
+jobs:
+  detect:
+    name: Detect changes
+    runs-on: ubuntu-latest
+
+    outputs:
+      matrix: ${{ steps.changed.outputs.matrix }}
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+
+      # The devenv config lives in example/: `devenv shell` builds it on first use.
+      - name: Set up devenv
+        uses: sagikazarmark/setup-devenv@c36f9e57ca50ee1a6dad1a05a1a684e321f8096a # v0.3.0
+        with:
+          build-shell: false
+
+      - name: Detect changed content
+        id: changed
+        env:
+          BEFORE: ${{ github.event.before }}
+        run: |
+          set -o pipefail
+
+          # The first push to the branch, or a force push, has no usable base: release everything.
+          if [[ "$BEFORE" =~ ^0+$ ]] || ! git cat-file -e "$BEFORE^{commit}" 2>/dev/null; then
+            echo "::notice::No usable base commit ($BEFORE), releasing all content"
+            BEFORE=""
+          fi
+
+          matrix=$(devenv shell just changed "$BEFORE" "$GITHUB_SHA" | tail -n 1)
+          echo "Changed content: $matrix"
+          if ! jq -e 'type == "array"' <<<"$matrix" > /dev/null; then
+            echo "::error::Change detection did not return a JSON array"
+            exit 1
+          fi
+          echo "matrix=$matrix" >> "$GITHUB_OUTPUT"
+
+  dispatch:
+    name: Start releases
+    needs: detect
+    if: needs.detect.outputs.matrix != '[]'
+    runs-on: ubuntu-latest
+
+    permissions:
+      actions: write
+
+    steps:
+      - name: Start a release per content item
+        working-directory: .
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+          MATRIX: ${{ needs.detect.outputs.matrix }}
+        run: |
+          {
+            echo "### Releases"
+            echo
+            echo "Commit \`${GITHUB_SHA:0:7}\`. Approve each one for live in its [Example release content run]($GITHUB_SERVER_URL/$REPO/actions/workflows/example-release-content.yaml)."
+            echo
+          } >> "$GITHUB_STEP_SUMMARY"
+
+          jq -c '.[]' <<<"$MATRIX" | while read -r entry; do
+            kind=$(jq -r .kind <<<"$entry")
+            name=$(jq -r .name <<<"$entry")
+
+            echo "Starting release of $kind/$name"
+            gh workflow run example-release-content.yaml --repo "$REPO" --ref main \
+              -f kind="$kind" -f name="$name" -f ref="$GITHUB_SHA"
+
+            echo "- \`$kind/$name\`" >> "$GITHUB_STEP_SUMMARY"
+          done

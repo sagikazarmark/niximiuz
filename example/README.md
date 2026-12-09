@@ -8,6 +8,7 @@ and two courses demonstrating flat lessons and lessons grouped into modules.
 ```
 example/
 ├── flake.nix
+├── devenv.nix, devenv.yaml: tooling for the justfile
 ├── justfile
 ├── playgrounds/
 │   └── niximiuz-example/: playground; builds a rootfs image
@@ -66,28 +67,76 @@ courses/<course>/
 Output is under `result/content/`: `index.md` at the root, then one
 directory per module and lesson with a `00-index.md` and the lesson's
 pages. The `lessons/` and `modules/` directories don't appear in it.
-`result/.content-name` holds the channel's slug for `just push`.
+`result/.content-name` holds the channel's slug for `just publish`.
 
 ## Publishing
 
-A `justfile` wraps the push workflow. Drop into the devshell and go:
+A `justfile` wraps the push workflow. Drop into the [devenv](https://devenv.sh)
+shell and go (docker with buildx comes from the host):
 
 ```bash
-nix develop                                             # labctl + yq + just
+devenv shell                                            # labctl + yq + jq + just
 just build playground niximiuz-example live             # nix build → store path
-just push-content challenge niximiuz-example dev        # labctl content push
-just push-image niximiuz-example live                   # docker buildx bake --push
-just push playground niximiuz-example live              # image then manifest
+just check playground niximiuz-example dev              # build content + images, push nothing
+just deploy challenge niximiuz-example dev              # labctl content push (content only)
+just bake-push niximiuz-example live                    # docker buildx bake --push
+just publish playground niximiuz-example live           # images, create if missing, then content
+just url course niximiuz-simple-example live            # page URL on the platform
 ```
+
+`publish` is what the release workflows run. It pushes images before
+content, because a playground manifest references its image, and it
+creates the content on the platform when it doesn't exist yet.
 
 Images push to `ghcr.io/sagikazarmark/niximiuz/examples/playgrounds/<name>:<channel>`.
 The registry is hardcoded in `flake.nix`, consumers building their own
 content repo should point their flake at a registry they control.
 
+## Releasing
+
+Three GitHub workflows release the example content:
+
+- **Example preview** (`.github/workflows/example-preview.yaml`): on a pull
+  request, `just changed` lists the entries whose files changed under
+  `example/`. Each one is published from its dev channel as a preview
+  named `<dev-name>.pr-<number>` (`just preview`), with a `PR-<number>: `
+  title. Anyone with the link can open it, but it stays out of listings.
+  A comment on the PR links to every preview, and closing the PR removes
+  them (`just unpreview`). PRs from forks and from Dependabot get no
+  secrets: they build content and images (`just check`) and push nothing.
+  "Example preview checks" sums up the matrix as a single status check.
+- **Example release** (`.github/workflows/example-release.yaml`): on a push
+  to `main` that touches `example/`, starts one "Example release content"
+  run per changed entry. A first push or a force push releases everything.
+- **Example release content** (`.github/workflows/example-release-content.yaml`):
+  publishes one entry to dev, then to live once approved. Start it by hand
+  to (re-)release a single entry. A newer release of the same entry
+  cancels an older one, including one waiting for approval.
+
+Only changes under `example/<kind>s/<name>/` count. A change to the
+niximiuz framework itself releases nothing, even though it can change
+what the example builds: start "Example release content" by hand for it.
+
+To preview locally, against a made-up id:
+
+```bash
+just changed main HEAD                                  # [{"kind":..., "name":...}, ...]
+just preview course niximiuz-simple-example local-test  # publish niximiuz-simple-example.local-test
+just unpreview course niximiuz-simple-example local-test
+```
+
+The workflows need, in the repository settings:
+
+- Secrets `IXIMIUZ_SESSION_ID` and `IXIMIUZ_ACCESS_TOKEN`, from
+  `~/.iximiuz/labctl/config.yaml` (`session_id` and `access_token`) after
+  `labctl auth login`.
+- Environments `preview`, `dev` and `release`. Required reviewers on
+  `release` hold every live release until someone approves it.
+
 ## Integration testing
 
 `just test` runs each content kind against the live platform via
-`labctl`. Push first, authenticate (`labctl auth login ...`), then:
+`labctl`. Publish first, authenticate (`labctl auth login ...`), then:
 
 ```bash
 just test playground niximiuz-example live   # start → ssh tests.sh → destroy
@@ -104,8 +153,8 @@ reference it by slug.
 
 ## What CI does with this
 
-`nix flake check` is run as a standalone job, independent from the
-parent niximiuz tests. The parent flake exposes the framework itself;
+Besides the release workflows above, `nix flake check` is run as a
+standalone job, independent from the parent niximiuz tests. The parent flake exposes the framework itself;
 this flake exposes content *produced* by the framework, so a regression
 in either layer surfaces from a different angle.
 

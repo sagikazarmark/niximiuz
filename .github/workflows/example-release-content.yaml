@@ -1,0 +1,155 @@
+name: Example release content
+
+run-name: Release example ${{ inputs.kind }}/${{ inputs.name }}
+
+# Started by the Example release workflow for each changed content item, or by hand to (re-)release one.
+on:
+  workflow_dispatch:
+    inputs:
+      kind:
+        description: Content kind
+        required: true
+        type: choice
+        options:
+          - playground
+          - tutorial
+          - vendor
+          - challenge
+          - training
+          - course
+      name:
+        description: Content name (directory name, e.g. niximiuz-example)
+        required: true
+        type: string
+      ref:
+        description: Commit to release (defaults to the tip of main)
+        required: false
+        type: string
+        default: ""
+
+permissions:
+  contents: read
+
+# A newer release of the same content supersedes an older one, including one waiting for approval.
+concurrency:
+  group: example-release-${{ inputs.kind }}-${{ inputs.name }}
+  cancel-in-progress: true
+
+defaults:
+  run:
+    working-directory: example
+
+env:
+  KIND: ${{ inputs.kind }}
+  NAME: ${{ inputs.name }}
+
+jobs:
+  dev:
+    name: Release to dev
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+
+    permissions:
+      contents: read
+      packages: write
+
+    environment:
+      name: dev
+      url: ${{ steps.url.outputs.url }}
+
+    steps:
+      - name: Validate inputs
+        working-directory: .
+        run: |
+          if [[ ! "$NAME" =~ ^[a-z0-9][a-z0-9-]*$ ]]; then
+            echo "::error::Invalid content name: $NAME"
+            exit 1
+          fi
+
+      - name: Checkout repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ inputs.ref || github.sha }}
+          persist-credentials: false
+
+      - name: Set up Docker Buildx
+        uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
+
+      - name: Log in to GitHub Container Registry
+        uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      # The devenv config lives in example/: `devenv shell` builds it on first use.
+      - name: Set up devenv
+        uses: sagikazarmark/setup-devenv@c36f9e57ca50ee1a6dad1a05a1a684e321f8096a # v0.3.0
+        with:
+          build-shell: false
+
+      - name: Publish
+        env:
+          IXIMIUZ_SESSION_ID: ${{ secrets.IXIMIUZ_SESSION_ID }}
+          IXIMIUZ_ACCESS_TOKEN: ${{ secrets.IXIMIUZ_ACCESS_TOKEN }}
+        run: devenv shell just publish "$KIND" "$NAME" dev
+
+      - name: Look up the page URL
+        id: url
+        env:
+          IXIMIUZ_SESSION_ID: ${{ secrets.IXIMIUZ_SESSION_ID }}
+          IXIMIUZ_ACCESS_TOKEN: ${{ secrets.IXIMIUZ_ACCESS_TOKEN }}
+        run: echo "url=$(devenv shell just url "$KIND" "$NAME" dev | tail -n 1)" >> "$GITHUB_OUTPUT"
+
+  live:
+    name: Release to live
+    needs: dev
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+
+    permissions:
+      contents: read
+      packages: write
+
+    # Required reviewers on this environment pause the job until someone approves it.
+    environment:
+      name: release
+      url: ${{ steps.url.outputs.url }}
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ inputs.ref || github.sha }}
+          persist-credentials: false
+
+      - name: Set up Docker Buildx
+        uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
+
+      - name: Log in to GitHub Container Registry
+        uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      # The devenv config lives in example/: `devenv shell` builds it on first use.
+      - name: Set up devenv
+        uses: sagikazarmark/setup-devenv@c36f9e57ca50ee1a6dad1a05a1a684e321f8096a # v0.3.0
+        with:
+          build-shell: false
+
+      - name: Publish
+        env:
+          IXIMIUZ_SESSION_ID: ${{ secrets.IXIMIUZ_SESSION_ID }}
+          IXIMIUZ_ACCESS_TOKEN: ${{ secrets.IXIMIUZ_ACCESS_TOKEN }}
+        run: devenv shell just publish "$KIND" "$NAME" live
+
+      - name: Look up the page URL
+        id: url
+        env:
+          IXIMIUZ_SESSION_ID: ${{ secrets.IXIMIUZ_SESSION_ID }}
+          IXIMIUZ_ACCESS_TOKEN: ${{ secrets.IXIMIUZ_ACCESS_TOKEN }}
+        run: echo "url=$(devenv shell just url "$KIND" "$NAME" live | tail -n 1)" >> "$GITHUB_OUTPUT"

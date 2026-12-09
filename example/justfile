@@ -1,130 +1,461 @@
-# niximiuz example: build & publish workflow.
+# niximiuz example: build, publish and release workflow.
 #
-# Recipes assume `labctl`, `docker` (with buildx), `yq`, and `just` are on
-# PATH. `nix develop` from this directory provides everything except
-# docker, which is expected on the host.
+# Recipes assume `labctl`, `docker` (with buildx), `yq`, `jq`, `git` and
+# `just` are on PATH. `devenv shell` from this directory provides everything
+# except docker and git, which are expected on the host.
+#
+# `kind` is singular or plural everywhere (playground or playgrounds);
+# `channel` is live or dev.
 
 set shell := ["bash", "-euo", "pipefail", "-c"]
 
+export BUILDX_BAKE_ENTITLEMENTS_FS := "0"
+
 [private]
 default:
-    @just --list
+    @just --justfile "{{ justfile() }}" --list
 
 # List every flake output (content derivations + bake files + devshell).
 list:
     @nix flake show --allow-import-from-derivation
 
-# Build a content derivation and print its store path.
-#   kind    : playground | tutorial | challenge | training | course
-#   name    : entry name (directory under <kind>s/, e.g. hello)
-#   channel : live | dev (default: dev)
+# Build content for a kind/name/channel, print the resulting store path.
 build kind name channel="dev":
-    @nix build --print-out-paths --no-link ".#{{ kind }}-{{ name }}-{{ channel }}"
-
-# Build the bake-file derivation for a playground image.
-build-bake name channel="dev":
-    @nix build --print-out-paths --no-link ".#bake-{{ name }}-{{ channel }}"
-
-# Push a content manifest to the platform via labctl.
-#
-# Playgrounds get their slug from content/manifest.yaml's `name` field.
-# Every other kind stores the slug in $out/.content-name (injected by the
-# content builders as a root-level file).
-push-content kind name channel="dev":
     #!/usr/bin/env bash
-    out=$(nix build --print-out-paths --no-link ".#{{ kind }}-{{ name }}-{{ channel }}")
-    if [[ "{{ kind }}" == "playground" ]]; then
-      slug=$(yq -r .name "$out/content/manifest.yaml")
-      labctl playground update --dir "$out/content" --force "$slug"
+    set -euo pipefail
+
+    singular="{{ kind }}"
+    singular="${singular%s}"
+    nix build --no-write-lock-file --print-out-paths --no-link ".#${singular}-{{ name }}-{{ channel }}"
+
+# Build the bake-file derivation for an image module and print its store path.
+bake-file name channel="dev":
+    @nix build --no-write-lock-file --print-out-paths --no-link ".#bake-{{ name }}-{{ channel }}"
+
+# Print the content directory path.
+content-dir kind name channel="dev":
+    #!/usr/bin/env bash
+    set -euo pipefail
+
+    out=$(just --justfile "{{ justfile() }}" build {{ kind }} {{ name }} {{ channel }})
+    printf '%s/content\n' "$out"
+
+# Build the images of an image module via docker buildx bake.
+bake name channel="dev" *target:
+    #!/usr/bin/env bash
+    set -euo pipefail
+
+    bake=$(just --justfile "{{ justfile() }}" bake-file {{ name }} {{ channel }})
+    if [[ ! -f "$bake" ]]; then
+      echo "No bake file for '{{ name }}' on channel '{{ channel }}'" >&2
+      exit 1
+    fi
+    docker buildx bake -f "$bake" {{ target }}
+
+# Build and push the images of an image module via docker buildx bake.
+bake-push name channel="dev" *target:
+    #!/usr/bin/env bash
+    set -euo pipefail
+
+    bake=$(just --justfile "{{ justfile() }}" bake-file {{ name }} {{ channel }})
+    if [[ ! -f "$bake" ]]; then
+      echo "No bake file for '{{ name }}' on channel '{{ channel }}'" >&2
+      exit 1
+    fi
+    docker buildx bake --push -f "$bake" {{ target }}
+
+# Print the platform name of a built content output.
+[private]
+output-name out:
+    #!/usr/bin/env bash
+    set -euo pipefail
+
+    out="{{ out }}"
+
+    if [[ -f "$out/.content-name" ]]; then
+      content_name=$(<"$out/.content-name")
+    elif [[ -f "$out/content/manifest.yaml" ]]; then
+      content_name=$(yq -r .name "$out/content/manifest.yaml")
     else
-      slug=$(cat "$out/.content-name")
-      labctl content push --dir "$out/content" --force "{{ kind }}" "$slug"
+      echo "Could not determine content name from $out" >&2
+      exit 1
     fi
 
-# Push a playground image via `docker buildx bake`. Only playgrounds
-# register bake modules, tutorials/challenges skip this.
-push-image name channel="dev":
-    #!/usr/bin/env bash
-    bake=$(just build-bake {{ name }} {{ channel }})
-    docker buildx bake -f "$bake" --push
-
-# Push everything for a content entry. For playgrounds: image then
-# manifest (manifest references the image, so order matters). For
-# non-playgrounds: manifest only.
-push kind name channel="dev":
-    #!/usr/bin/env bash
-    if [[ "{{ kind }}" == "playground" ]]; then
-      just push-image {{ name }} {{ channel }}
+    if [[ -z "$content_name" || "$content_name" == "null" ]]; then
+      echo "Content name is empty" >&2
+      exit 1
     fi
-    just push-content {{ kind }} {{ name }} {{ channel }}
 
-# Open a live session against the platform. Playground sessions open
-# standalone; tutorial/challenge sessions open inside their reader pane.
+    printf '%s\n' "$content_name"
+
+# Push a built content output via labctl.
+[private]
+push-output kind out:
+    #!/usr/bin/env bash
+    set -euo pipefail
+
+    out="{{ out }}"
+    dir="$out/content"
+    if [[ ! -d "$dir" ]]; then
+      echo "No content/ in $out" >&2
+      exit 1
+    fi
+
+    content_name=$(just --justfile "{{ justfile() }}" output-name "$out")
+
+    echo "Deploying $content_name from $dir"
+    case "{{ kind }}" in
+      playground|playgrounds)
+        labctl playground update "$content_name" --dir "$dir" --force
+        ;;
+      *)
+        singular="{{ kind }}"
+        singular="${singular%s}"
+        labctl content push --dir "$dir" --force "$singular" "$content_name"
+        ;;
+    esac
+
+# Push content to the platform via labctl, without its images.
+deploy kind name channel="dev":
+    #!/usr/bin/env bash
+    set -euo pipefail
+
+    out=$(just --justfile "{{ justfile() }}" build {{ kind }} {{ name }} {{ channel }})
+    just --justfile "{{ justfile() }}" push-output {{ kind }} "$out"
+
+# Full cycle: build content → push produced images → create if missing → deploy.
+publish kind name channel="dev" *target:
+    #!/usr/bin/env bash
+    set -euo pipefail
+
+    echo "==> Build content..."
+    out=$(just --justfile "{{ justfile() }}" build {{ kind }} {{ name }} {{ channel }})
+
+    if [[ -f "$out/docker-bake.json" ]]; then
+      echo "==> Bake + push images..."
+      docker buildx bake --push -f "$out/docker-bake.json" {{ target }}
+    else
+      echo "==> No bake file produced, skipping image push"
+    fi
+
+    echo "==> Deploy..."
+    content_name=$(just --justfile "{{ justfile() }}" output-name "$out")
+    just --justfile "{{ justfile() }}" ensure {{ kind }} "$content_name" "$out/content"
+    just --justfile "{{ justfile() }}" push-output {{ kind }} "$out"
+
+    echo "==> Done"
+
+# Build content and its images without pushing anything.
+check kind name channel="dev":
+    #!/usr/bin/env bash
+    set -euo pipefail
+
+    echo "==> Build content..."
+    out=$(just --justfile "{{ justfile() }}" build {{ kind }} {{ name }} {{ channel }})
+
+    if [[ -f "$out/docker-bake.json" ]]; then
+      echo "==> Bake images..."
+      docker buildx bake -f "$out/docker-bake.json"
+    else
+      echo "==> No bake file produced, skipping image build"
+    fi
+
+# Print the page URL of an entry on a channel (empty if it doesn't exist on the platform yet).
+url kind name channel="dev":
+    #!/usr/bin/env bash
+    set -euo pipefail
+
+    out=$(just --justfile "{{ justfile() }}" build {{ kind }} {{ name }} {{ channel }})
+    content_name=$(just --justfile "{{ justfile() }}" output-name "$out")
+    just --justfile "{{ justfile() }}" page-url {{ kind }} "$content_name"
+
+# Only paths under this directory count. An empty base means everything.
+[doc("Print the content changed between two git revisions as a JSON array of {kind, name}.")]
+changed base="" head="HEAD":
+    #!/usr/bin/env bash
+    set -euo pipefail
+
+    cd "{{ justfile_directory() }}"
+
+    base="{{ base }}"
+    head="{{ head }}"
+
+    kinds=(playgrounds tutorials vendors challenges trainings courses)
+
+    # Entries (<kind dir>/<name>) that exist at the head revision. Paths are
+    # relative to this directory: git ls-tree prints them that way, and a
+    # `<rev>:./<path>` lookup reads them that way.
+    entries() {
+      for dir in "${kinds[@]}"; do
+        git ls-tree --name-only "$head" "$dir/" | while read -r path; do
+          if git cat-file -e "$head:./$path/manifest.nix" 2>/dev/null; then
+            echo "$path"
+          fi
+        done
+      done
+    }
+
+    all=$(entries)
+
+    if [[ -z "$base" ]]; then
+      changed="$all"
+    else
+      # --relative: only files under this directory, relative to it.
+      files=$(git diff --name-only --relative "$base...$head")
+
+      changed=$(
+        while read -r file; do
+          [[ "$file" == */*/* ]] || continue
+          rest="${file#*/}"
+          entry="${file%%/*}/${rest%%/*}"
+          if grep -qxF "$entry" <<<"$all"; then
+            echo "$entry"
+          fi
+        done <<<"$files"
+      )
+    fi
+
+    sort -u <<<"$changed" | jq -Rnc '
+      [inputs
+        | select(test("^[a-z]+s/[a-z0-9][a-z0-9-]*$"))
+        | split("/")
+        | {kind: (.[0] | rtrimstr("s")), name: .[1]}]
+    '
+
+# Print the preview name of a built dev output: the dev name with its .dev suffix replaced by .<id>.
+[private]
+preview-name out id:
+    #!/usr/bin/env bash
+    set -euo pipefail
+
+    id="{{ id }}"
+    if [[ ! "$id" =~ ^[a-z0-9][a-z0-9-]*$ ]]; then
+      echo "Invalid preview id: $id" >&2
+      exit 1
+    fi
+
+    dev_name=$(just --justfile "{{ justfile() }}" output-name "{{ out }}")
+    if [[ "$dev_name" != *.dev ]]; then
+      echo "Dev name '$dev_name' does not end in .dev" >&2
+      exit 1
+    fi
+
+    printf '%s.%s\n' "${dev_name%.dev}" "$id"
+
+# Print the page URL of a piece of content on the platform (empty if it doesn't exist).
+[private]
+page-url kind name:
+    #!/usr/bin/env bash
+    set -euo pipefail
+
+    kind="{{ kind }}"
+    kind="${kind%s}"
+
+    case "$kind" in
+      playground)
+        if labctl playground manifest "{{ name }}" >/dev/null 2>&1; then
+          echo "https://labs.iximiuz.com/playgrounds/{{ name }}"
+        fi
+        ;;
+      *)
+        labctl content list --kind "$kind" \
+          | NAME="{{ name }}" yq -r ".${kind}s[] | select(.name == strenv(NAME)) | .pageUrl"
+        ;;
+    esac
+
+# Create a piece of content on the platform unless it already exists.
+[private]
+ensure kind name dir:
+    #!/usr/bin/env bash
+    set -euo pipefail
+
+    kind="{{ kind }}"
+    kind="${kind%s}"
+
+    if [[ -n "$(just --justfile "{{ justfile() }}" page-url "$kind" "{{ name }}")" ]]; then
+      exit 0
+    fi
+
+    echo "Creating $kind {{ name }}"
+    case "$kind" in
+      playground)
+        manifest="{{ dir }}/manifest.yaml"
+        labctl playground create --quiet --base "$(yq -r .base "$manifest")" --file "$manifest" "{{ name }}"
+        ;;
+      *)
+        # create pulls sample files unless the target directory exists: hand it an empty one.
+        scratch=$(mktemp -d)
+        trap 'rm -rf "$scratch"' EXIT
+        labctl content create --no-open --quiet --dir "$scratch" "$kind" "{{ name }}"
+        ;;
+    esac
+
+# Publish the dev channel of an entry as a preview named <dev-name>.<id> (e.g. id=pr-12), optionally writing a JSON summary to `result`.
+preview kind name id result="":
+    #!/usr/bin/env bash
+    set -euo pipefail
+
+    kind="{{ kind }}"
+    kind="${kind%s}"
+    id="{{ id }}"
+
+    echo "==> Build content..."
+    out=$(just --justfile "{{ justfile() }}" build "$kind" {{ name }} dev)
+    preview_name=$(just --justfile "{{ justfile() }}" preview-name "$out" "$id")
+
+    # Store paths are read-only: stage a writable copy to rename.
+    stage=$(mktemp -d)
+    trap 'chmod -R u+w "$stage"; rm -rf "$stage"' EXIT
+    cp -RL "$out/." "$stage/"
+    chmod -R u+w "$stage"
+
+    export PREVIEW_NAME="$preview_name"
+    export PREVIEW_PREFIX="$(tr '[:lower:]' '[:upper:]' <<<"$id"): "
+
+    case "$kind" in
+      playground)
+        # Anyone with the link can open and start a preview, but it stays out of the catalog.
+        yq -i '
+          .name = strenv(PREVIEW_NAME)
+          | .title |= sub("^DEV: "; strenv(PREVIEW_PREFIX))
+          | .playground.accessControl = {"canList": ["owner"], "canRead": ["anyone"], "canStart": ["anyone"]}
+        ' "$stage/content/manifest.yaml"
+        ;;
+      *)
+        printf '%s' "$preview_name" > "$stage/.content-name"
+        # Double-quote every string: yq re-emits a multi-line quoted string (e.g. a
+        # course description) with its closing quote at column 0, which the platform's
+        # YAML parser rejects as invalid front matter.
+        yq -i --front-matter=process '
+          .title |= sub("^DEV: "; strenv(PREVIEW_PREFIX))
+          | (.. | select(tag == "!!str")) style="double"
+        ' "$stage/content/index.md"
+        ;;
+    esac
+
+    if [[ -f "$out/docker-bake.json" ]]; then
+      echo "==> Bake + push images..."
+      docker buildx bake --push -f "$out/docker-bake.json"
+    else
+      echo "==> No bake file produced, skipping image push"
+    fi
+
+    echo "==> Deploy..."
+    just --justfile "{{ justfile() }}" ensure "$kind" "$preview_name" "$stage/content"
+    just --justfile "{{ justfile() }}" push-output "$kind" "$stage"
+
+    # Playgrounds carry access control in their manifest (see above). Other content
+    # has none in its files: set it through the API, the way the web UI does.
+    # Anyone with the link can open the preview, but it stays out of listings.
+    if [[ "$kind" != playground ]]; then
+      echo "==> Open up access..."
+      case "$kind" in
+        vendor) access='{"canList": ["owner"], "canPreview": ["anyone"], "canRead": ["anyone"]}' ;;
+        *) access='{"canList": ["owner"], "canPreview": ["anyone"], "canRead": ["anyone"], "canStart": ["anyone"]}' ;;
+      esac
+      jq -nc --argjson access "$access" '{accessControl: $access}' \
+        | labctl api "/${kind}s/$preview_name" --method PATCH --input - --silent
+    fi
+
+    url=$(just --justfile "{{ justfile() }}" page-url "$kind" "$preview_name")
+    echo "==> Preview: ${url:-$preview_name}"
+
+    if [[ -n "{{ result }}" ]]; then
+      jq -n \
+        --arg kind "$kind" --arg name "{{ name }}" --arg preview "$preview_name" --arg url "$url" \
+        '{kind: $kind, name: $name, preview: $preview, url: $url}' > "{{ result }}"
+    fi
+
+# Remove the preview of an entry published with `preview`.
+unpreview kind name id:
+    #!/usr/bin/env bash
+    set -euo pipefail
+
+    kind="{{ kind }}"
+    kind="${kind%s}"
+
+    out=$(just --justfile "{{ justfile() }}" build "$kind" {{ name }} dev)
+    preview_name=$(just --justfile "{{ justfile() }}" preview-name "$out" "{{ id }}")
+
+    if [[ -z "$(just --justfile "{{ justfile() }}" page-url "$kind" "$preview_name")" ]]; then
+      echo "No preview $kind $preview_name to remove"
+      exit 0
+    fi
+
+    echo "Removing $kind $preview_name"
+    case "$kind" in
+      playground) labctl playground remove --force "$preview_name" ;;
+      *) labctl content remove --force "$kind" "$preview_name" ;;
+    esac
+
+# Playground sessions open standalone; tutorial/challenge sessions open
+# inside their reader pane.
+[doc("Open a live session against the platform.")]
 start kind name channel="dev":
     #!/usr/bin/env bash
     set -euo pipefail
-    out=$(nix build --print-out-paths --no-link ".#{{ kind }}-{{ name }}-{{ channel }}")
-    if [[ "{{ kind }}" == "playground" ]]; then
-      slug=$(yq -r .name "$out/content/manifest.yaml")
-    else
-      slug=$(cat "$out/.content-name")
-    fi
-    labctl {{ kind }} start --open "$slug"
 
-# Run the solver against an already-running session. Useful during
-# solver iteration, leaves the session running so you can inspect
-# state or re-run. Playgrounds don't have solvers; use `just test`.
+    kind="{{ kind }}"
+    kind="${kind%s}"
+
+    out=$(just --justfile "{{ justfile() }}" build "$kind" {{ name }} {{ channel }})
+    slug=$(just --justfile "{{ justfile() }}" output-name "$out")
+    labctl "$kind" start --open "$slug"
+
+# Useful during solver iteration, leaves the session running so you can
+# inspect state or re-run. Playgrounds don't have solvers; use `just test`.
+[doc("Run the solver against an already-running session.")]
 solve kind name channel="dev":
     #!/usr/bin/env bash
     set -euo pipefail
-    solver={{ kind }}s/{{ name }}/solution/run.sh
+
+    kind="{{ kind }}"
+    kind="${kind%s}"
+
+    solver="{{ justfile_directory() }}/${kind}s/{{ name }}/solution/run.sh"
     test -x "$solver" || { echo "no solver: $solver" >&2; exit 1; }
-    out=$(nix build --print-out-paths --no-link ".#{{ kind }}-{{ name }}-{{ channel }}")
-    slug=$(cat "$out/.content-name")
-    playId=$(labctl playground list -q --filter {{ kind }}="$slug" | head -1)
-    test -n "$playId" || { echo "no running session for $slug; 'just start {{ kind }} {{ name }} {{ channel }}' first" >&2; exit 1; }
+    out=$(just --justfile "{{ justfile() }}" build "$kind" {{ name }} {{ channel }})
+    slug=$(just --justfile "{{ justfile() }}" output-name "$out")
+    playId=$(labctl playground list -q --filter "$kind=$slug" | head -1)
+    test -n "$playId" || { echo "no running session for $slug; 'just start $kind {{ name }} {{ channel }}' first" >&2; exit 1; }
     "$solver" "$playId"
 
-# Run integration tests against the live platform via labctl.
-#
-# Assumes the content has already been pushed (`just push ...`) and that
-# the caller is authenticated (`labctl auth login ...`).
+# Assumes the content has already been published (`just publish ...`) and
+# that the caller is authenticated (`labctl auth login ...`).
 #
 #   kind    : playground | tutorial | challenge
-#   name    : entry dir name
-#   channel : live | dev (default: dev)
 #   tier    : premium | free (default: premium)
 #
-# Playgrounds: runs <kind>s/<name>/tests.sh over `labctl ssh`.
+# Playgrounds: runs playgrounds/<name>/tests.sh over `labctl ssh`.
 # Tutorials/challenges: runs <kind>s/<name>/solution/run.sh against the
 # started session, then waits for the manifest's tasks to pass.
+[doc("Run integration tests against the live platform via labctl.")]
 test kind name channel="dev" tier="premium":
     #!/usr/bin/env bash
     set -euo pipefail
 
-    out=$(nix build --print-out-paths --no-link ".#{{ kind }}-{{ name }}-{{ channel }}")
-    if [[ "{{ kind }}" == "playground" ]]; then
-      slug=$(yq -r .name "$out/content/manifest.yaml")
-    else
-      slug=$(cat "$out/.content-name")
-    fi
+    kind="{{ kind }}"
+    kind="${kind%s}"
+
+    out=$(just --justfile "{{ justfile() }}" build "$kind" {{ name }} {{ channel }})
+    slug=$(just --justfile "{{ justfile() }}" output-name "$out")
 
     startArgs=(-q)
     if [[ "{{ tier }}" == "free" ]]; then
       startArgs+=(--as-free-tier-user)
     fi
 
-    src={{ kind }}s/{{ name }}
+    src="{{ justfile_directory() }}/${kind}s/{{ name }}"
 
-    if [[ "{{ kind }}" == "playground" ]]; then
+    if [[ "$kind" == "playground" ]]; then
       playId=$(labctl playground start "${startArgs[@]}" "$slug")
       trap '[[ ${DEBUG:-} != true ]] && labctl playground destroy "$playId"' EXIT
-      cat "$src/tests.sh" | labctl ssh --machine ubuntu --user laborant "$playId"
+      labctl ssh --machine ubuntu --user laborant "$playId" < "$src/tests.sh"
     else
-      labctl {{ kind }} stop "$slug" >/dev/null 2>&1 || true
-      labctl {{ kind }} start "${startArgs[@]}" --no-open --no-ssh "$slug"
-      playId=$(labctl playground list -q --filter {{ kind }}="$slug" | head -1)
-      trap '[[ ${DEBUG:-} != true ]] && labctl {{ kind }} stop "$slug"' EXIT
+      labctl "$kind" stop "$slug" >/dev/null 2>&1 || true
+      labctl "$kind" start "${startArgs[@]}" --no-open --no-ssh "$slug"
+      playId=$(labctl playground list -q --filter "$kind=$slug" | head -1)
+      trap '[[ ${DEBUG:-} != true ]] && labctl "$kind" stop "$slug"' EXIT
       "$src/solution/run.sh" "$playId"
       labctl playground tasks "$playId" --wait --fail-fast --timeout 120s
     fi
