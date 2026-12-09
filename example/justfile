@@ -27,8 +27,8 @@ set shell := ["bash", "-euo", "pipefail", "-c"]
 
 # The environment recipes read from, and the one they write to (none
 # unless chosen).
-default_env := env_var_or_default("NIXIMIUZ_ENV", "staging")
-target_env := env_var_or_default("NIXIMIUZ_ENV", "")
+default_env := env("NIXIMIUZ_ENV", "staging")
+target_env := env("NIXIMIUZ_ENV", "")
 
 export BUILDX_BAKE_ENTITLEMENTS_FS := "0"
 
