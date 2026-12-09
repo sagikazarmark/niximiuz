@@ -7,7 +7,11 @@
 #   inputs:
 #     niximiuz:
 #       url: github:sagikazarmark/niximiuz
-#       flake: false
+#       inputs:
+#         nixpkgs:
+#           follows: nixpkgs
+#       overlays:
+#         - default       # labctl-bin
 #   imports:
 #     - niximiuz/devenv
 #
@@ -29,9 +33,11 @@ in
 
     labctl.package = lib.mkOption {
       type = lib.types.package;
-      default = pkgs.callPackage ../packages/labctl.nix { };
-      defaultText = lib.literalMD "the labctl niximiuz packages";
-      description = "The labctl to publish with.";
+      default =
+        pkgs.labctl-bin
+          or (throw "niximiuz.labctl.package: pkgs has no labctl-bin; add `overlays: [ default ]` to the niximiuz input in devenv.yaml, or set this option");
+      defaultText = lib.literalExpression "pkgs.labctl-bin";
+      description = "The labctl to publish with. The default, labctl's release binary, comes from niximiuz's overlay.";
     };
   };
 

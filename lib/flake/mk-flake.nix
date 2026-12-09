@@ -13,7 +13,7 @@
 # argument of mkContentPipeline but `pkgs`. A repository that needs more
 # (arguments that depend on pkgs, other outputs) merges its own outputs
 # into the result, or composes mkContentPipeline itself.
-{ mkContentPipeline }:
+{ mkContentPipeline, overlay }:
 {
   nixpkgs,
   systems ? [
@@ -52,7 +52,7 @@ let
       checks = packages;
 
       devShells.default = pkgs.mkShellNoCC {
-        packages = import ../../tools.nix { inherit pkgs; };
+        packages = import ../../tools.nix { pkgs = pkgs.extend overlay; };
       };
     };
 

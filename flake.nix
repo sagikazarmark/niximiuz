@@ -7,6 +7,11 @@
     nixpkgs.url = "github:NixOS/nixpkgs/nixos-unstable";
     treefmt-nix.url = "github:numtide/treefmt-nix";
     treefmt-nix.inputs.nixpkgs.follows = "nixpkgs";
+
+    # labctl-bin: labctl's release binary, so publishing tools download
+    # rather than build.
+    labx.url = "github:sagikazarmark/labx";
+    labx.inputs.nixpkgs.follows = "nixpkgs";
   };
 
   outputs =
@@ -14,6 +19,7 @@
       self,
       nixpkgs,
       treefmt-nix,
+      labx,
     }:
     let
       systems = [
@@ -100,20 +106,15 @@
       # workspaces, fingerprints, checks and a dev shell, for every
       # system. Takes `nixpkgs`, optional `systems` and mkContentPipeline's
       # arguments (without `pkgs`). See lib/flake/mk-flake.nix.
-      mkFlake = import ./lib/flake/mk-flake.nix { inherit (import ./.) mkContentPipeline; };
+      mkFlake = import ./lib/flake/mk-flake.nix {
+        inherit (import ./.) mkContentPipeline;
+        overlay = self.overlays.default;
+      };
 
-      overlays.default = import ./overlay.nix;
-
-      packages = forAllSystems (
-        { pkgs, ... }:
-        let
-          # TODO: user should be able to override this
-          pkgs' = pkgs.extend self.overlays.default;
-        in
-        {
-          labctl = pkgs'.labctl;
-        }
-      );
+      # labx's overlay: `labctl-bin` (labctl's release binary, which the
+      # dev shells use), `labctl` (built from source) and `labx`. Building
+      # content needs none of them.
+      overlays.default = labx.overlays.default;
 
       formatter = forAllSystems ({ pkgs, ... }: (treefmtFor pkgs).config.build.wrapper);
 

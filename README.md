@@ -63,7 +63,9 @@ That gives, for every system:
   to preview or release.
 - `checks.<system>`: every package, so `nix flake check` builds every entry.
 - `devShells.<system>.default`: the tools publishing takes (labctl, just,
-  jq, yq). docker (with buildx) and git come from the host.
+  jq, yq). labctl is its release binary, `labctl-bin` from
+  [labx](https://github.com/sagikazarmark/labx), so the shell downloads it
+  rather than building it. docker (with buildx) and git come from the host.
 
 For a complete runnable repository, see `./example`.
 
@@ -77,7 +79,12 @@ Building content stays in the flake, but the shell can come from
 inputs:
   niximiuz:
     url: github:sagikazarmark/niximiuz  # example URL
-    flake: false
+    inputs:
+      nixpkgs:
+        follows: nixpkgs
+    # niximiuz's overlay provides labctl-bin, the module's default labctl.
+    overlays:
+      - default
 imports:
   - niximiuz/devenv
 ```
@@ -87,7 +94,7 @@ imports:
 { pkgs, ... }:
 {
   niximiuz.enable = true;
-  # Optional: publish with another labctl.
+  # Optional: publish with another labctl, such as one built from source.
   # niximiuz.labctl.package = pkgs.labctl;
 }
 ```
@@ -171,8 +178,7 @@ scheme, call `mkContentPipeline` and the projections directly:
 | `mkPackages` | `{ pkgs, content }: → { "<kind>-<entry>-<environment>" = drv; "bake-<module>" = drv; ... }` | Shorthand for `lib.flake.mkPackages`. |
 | `mkEnvironmentPackages` | `{ pkgs, content }: → { "<kind>-<entry>" = drv; ... }` | The same for one environment's content, such as `content.preview { ... }`. |
 | `mkFingerprints` | `{ pkgs, content }: → drv` | Builds a JSON object mapping `"<kind>/<entry>"` to a SHA-256 of what the entry publishes in every named environment. Two revisions' differ exactly for the entries whose output changed. |
-| `overlays.default` | overlay providing `pkgs.labctl` | For publishing; building content needs no extra tools. |
-| `packages.*.labctl` | CLI tool | Apply via the overlay or reference directly. |
+| `overlays.default` | [labx](https://github.com/sagikazarmark/labx)'s overlay: `pkgs.labctl-bin` (labctl's release binary), `pkgs.labctl` (built from source) and `pkgs.labx` | For publishing; building content needs no extra tools. |
 
 ## Pick the right layer
 

@@ -2,10 +2,14 @@ inputs:
   nixpkgs:
     url: github:cachix/devenv-nixpkgs/rolling
   niximiuz:
-    # This checkout of niximiuz, like the flake's input. Not a flake here:
-    # devenv only imports its module.
+    # This checkout of niximiuz, like the flake's input. Its overlay
+    # provides labctl-bin, labctl's release binary.
     url: path:..
-    flake: false
+    inputs:
+      nixpkgs:
+        follows: nixpkgs
+    overlays:
+      - default
 imports:
   # The niximiuz module: devenv.nix enables it.
   - niximiuz/devenv
