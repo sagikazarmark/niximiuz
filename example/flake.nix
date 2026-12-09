@@ -61,21 +61,5 @@
       # pipeline (labx rendering, bake scope wiring, channel handling)
       # independently from the niximiuz tests.
       checks = forAllSystems ({ pkgs, ... }: packagesFor pkgs);
-
-      # `nix develop` drops into a shell with the tooling needed for the
-      # justfile recipes (labctl for content push, docker for image push
-      # via buildx bake, yq-go for reading manifest.yaml slugs).
-      devShells = forAllSystems (
-        { pkgs, ... }:
-        {
-          default = pkgs.mkShell {
-            packages = [
-              pkgs.just
-              pkgs.labctl
-              pkgs.yq-go
-            ];
-          };
-        }
-      );
     };
 }

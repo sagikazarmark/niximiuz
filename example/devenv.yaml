@@ -1,0 +1,11 @@
+inputs:
+  nixpkgs:
+    url: github:cachix/devenv-nixpkgs/rolling
+  niximiuz:
+    # This checkout of niximiuz, like the flake's input: provides labctl.
+    url: path:..
+    inputs:
+      nixpkgs:
+        follows: nixpkgs
+    overlays:
+      - default
