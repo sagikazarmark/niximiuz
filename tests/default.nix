@@ -22,6 +22,7 @@ let
 
     # Content-layer tests
     (import ./content/channel.nix { inherit content; })
+    (import ./content/template.nix { inherit content; })
     (import ./content/playground.nix { inherit content mockPkgs core; })
     (import ./content/tutorial.nix { inherit content mockPkgs core; })
     (import ./content/challenge.nix { inherit content mockPkgs core; })

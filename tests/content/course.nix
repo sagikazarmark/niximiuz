@@ -63,29 +63,14 @@ let
 
   # ---------- orchestrating mode (source tree on disk) ----------
 
-  # Stub labx: the "rendered" tree is the source dir itself, so root
-  # index.md can be read; page references are only checked as strings
-  # (they point into the labx output layout, which strips lessons/ and
-  # modules/). tests/integration-course.nix covers real labx output.
-  stubRender =
-    { source, ... }:
-    {
-      outPath = toString source;
-    };
-
-  courseBuilder = import ../../lib/content/builders/course.nix {
-    core = recordingCore;
-    content = contentR // {
-      renderWithLabx = stubRender;
-    };
-    pkgs = mockPkgs;
-  };
-
+  # Pages render during evaluation; mockPkgs.writeText keeps each page's
+  # text so tests can read it back.
   fromSource =
     name: dir:
-    courseBuilder.mkCourse {
+    contentR.mkCourse {
       inherit name;
       source = dir;
+      templateDirs = [ (dir + "/templates") ];
       loadManifest = channel: import (dir + "/manifest.nix") { inherit name channel; };
     };
 
@@ -187,10 +172,37 @@ in
     ];
   };
 
-  # Pages come from the labx output, where lessons/ is stripped.
-  testMkCourseSourceLessonPageFromRendered = {
-    expr = simpleDev.children."01-first".contentFiles."01-overview.md";
-    expected = "${toString simpleSrc}/01-first/01-overview.md";
+  # Lesson pages see the lesson as manifest, plus the course and channel.
+  testMkCourseSourceLessonPageRendered = {
+    expr = simpleDev.children."01-first".contentFiles."01-overview.md".text;
+    expected = "Lesson First of DEV: Simple Course (dev)\n";
+  };
+
+  # Blocks resolve in the lesson's directory; partials
+  # come from the course's templates/ and the lesson's own.
+  testMkCourseSourceLessonPageFunctions = {
+    expr = simpleDev.children."01-first".contentFiles."02-details.md".text;
+    expected = ''
+      # Details
+
+      ```sh
+      apt-get install -y foo
+      ```
+
+      Questions about DEV: Simple Course? Ask the author.
+      Lesson-level partial for First
+    '';
+  };
+
+  # A lesson's templates/ is not a page and does not leak to siblings.
+  testMkCourseSourceLessonPartialsAreLessonLocal = {
+    expr =
+      (builtins.tryEval (
+        contentR.template.render {
+          partials = contentR.template.partialsFrom [ (simpleSrc + "/templates") ];
+        } ''{% include "note" %}''
+      )).success;
+    expected = false;
   };
 
   testMkCourseSourceLessonStatic = {
@@ -210,7 +222,7 @@ in
 
   testMkCourseSourceRootBody = {
     expr = simpleDev.body;
-    expected = "# {{ .Manifest.Title }}\n";
+    expected = "# DEV: Simple Course\n";
   };
 
   testMkCourseSourceRootStatic = {
@@ -271,9 +283,9 @@ in
     expected = { };
   };
 
-  testMkCourseSourceModularLessonPageFromRendered = {
-    expr = modularDev.children."02-deep".children."01-first".contentFiles."01-overview.md";
-    expected = "${toString modularSrc}/02-deep/01-first/01-overview.md";
+  testMkCourseSourceModularLessonPageRendered = {
+    expr = modularDev.children."01-intro".children."01-welcome".contentFiles."01-overview.md".text;
+    expected = "Lesson Welcome in module Intro\n";
   };
 
   testMkCourseSourceModularLessonKind = {
@@ -404,7 +416,7 @@ in
     expected = "notes for dev channel";
   };
 
-  # Children's titles pass through as-authored, labx doesn't prefix
+  # Children's titles pass through as-authored, the platform doesn't prefix
   # module/lesson titles for non-live, only the root course title.
   testMkCourseChildTitleNotPrefixed = {
     expr = devArgs.children."01-module".manifest.title;

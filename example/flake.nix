@@ -58,7 +58,7 @@
       packages = forAllSystems ({ pkgs, ... }: packagesFor pkgs);
 
       # `nix flake check` from inside example/ exercises the full
-      # pipeline (labx rendering, bake scope wiring, channel handling)
+      # pipeline (template rendering, bake scope wiring, channel handling)
       # independently from the niximiuz tests.
       checks = forAllSystems ({ pkgs, ... }: packagesFor pkgs);
     };

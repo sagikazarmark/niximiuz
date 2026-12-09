@@ -28,25 +28,14 @@ let
     };
   };
 
-  # Stub labx rendering: return the source dir so readFile can hit fixture
-  # files (index.md, solution.md, README.md).
-  stubRender = { source, ... }: source;
-
-  # Build a content with the stubbed renderWithLabx; content builders close
-  # over this at import time.
-  realContent = import ../../lib/content {
-    pkgs = mockPkgs;
-    core = recordingCore;
-  };
-  stubContent = realContent // {
-    renderWithLabx = stubRender;
-  };
-
-  # Re-import each content builder with the stubbed content so orchestrating
-  # mode actually exercises our stub.
+  # Templates render during evaluation, so the builders run for real
+  # against the fixture tree; only the core builders are recorded.
   builderDeps = {
     core = recordingCore;
-    content = stubContent;
+    content = import ../../lib/content {
+      pkgs = mockPkgs;
+      core = recordingCore;
+    };
     pkgs = mockPkgs;
   };
   playgroundBuilder = import ../../lib/content/builders/playground.nix builderDeps;

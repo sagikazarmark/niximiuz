@@ -1,14 +1,18 @@
 # Content-authoring layer on top of core. Takes { pkgs, core } and
-# exposes channel helpers, labx integration, and builders that handle
-# the full authoring→core translation (static mode or labx-orchestrating
-# mode).
+# exposes channel helpers, markdown templating, and builders that handle
+# the full authoring→core translation (static mode, or orchestrating mode
+# that renders a source directory).
 { pkgs, core }:
 let
   channel = import ./channel.nix { inherit (pkgs) lib; };
-  labx = import ./labx.nix { inherit pkgs core; };
+  template = import ./template.nix {
+    inherit (pkgs) lib;
+    inherit (core.lib) extractBlock;
+  };
 
   # Assemble the content self-attrset so builders can reference channel
-  # helpers + labx via `content.*` (same surface downstream consumers see).
+  # helpers + templating via `content.*` (same surface downstream
+  # consumers see).
   content = {
     inherit (channel)
       substituteChannel
@@ -19,7 +23,7 @@ let
       isChannelPublic
       mkChanneledContent
       ;
-    inherit (labx) renderWithLabx;
+    inherit template;
   };
 
   builderDeps = {
@@ -37,7 +41,8 @@ content
 // {
   # Content builders, one entry point per kind. Static mode when the
   # caller supplies `manifest` (or loadManifest); orchestrating mode
-  # (labx + body derivation) when the caller supplies `source`.
+  # (pages rendered from the source directory) when the caller supplies
+  # `source`.
   inherit (playground) mkPlayground;
   inherit (tutorial) mkTutorial;
   inherit (challenge) mkChallenge;

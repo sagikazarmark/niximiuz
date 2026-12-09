@@ -55,7 +55,7 @@
         core = import ./lib/core;
 
         # Content-authoring SDK: higher-level interface that translates
-        # channel / labx / access-control concepts down to the core
+        # channel / templating / access-control concepts down to the core
         # output format.
         content =
           { pkgs }:
@@ -96,7 +96,6 @@
         in
         {
           labctl = pkgs'.labctl;
-          labx = pkgs'.labx;
         }
       );
 
@@ -146,15 +145,10 @@
             content = (self.lib.core { inherit pkgs; }).content;
           };
 
-          # Runs the real labx, so it needs the overlay.
-          integration-course =
-            let
-              pkgs' = pkgs.extend self.overlays.default;
-            in
-            import ./tests/integration-course.nix {
-              pkgs = pkgs';
-              core = self.lib.core { pkgs = pkgs'; };
-            };
+          integration-course = import ./tests/integration-course.nix {
+            inherit pkgs;
+            core = self.lib.core { inherit pkgs; };
+          };
         }
       );
     };

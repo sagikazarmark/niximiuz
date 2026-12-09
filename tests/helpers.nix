@@ -19,8 +19,8 @@ let
       _kind = "run-command";
       outPath = "/mock/${name}";
     };
-    writeText = name: _content: {
-      inherit name;
+    writeText = name: text: {
+      inherit name text;
       _kind = "text-file";
       outPath = "/mock/${name}";
     };

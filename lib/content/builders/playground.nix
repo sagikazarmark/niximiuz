@@ -1,7 +1,7 @@
-# Playground content builder. Injects access control before labx render.
-# In orchestrating mode, inlines README.md as manifest.markdown. Does NOT
-# add a `.content-name` root file or a `body` arg, core.mkPlayground
-# doesn't accept those.
+# Playground content builder. Injects access control before rendering.
+# In orchestrating mode, inlines the rendered README.md as
+# manifest.markdown. Does NOT add a `.content-name` root file or a `body`
+# arg, core.mkPlayground doesn't accept those.
 {
   core,
   content,
@@ -51,19 +51,18 @@ in
           {
             name,
             resolved,
-            rendered,
+            pages,
             staticDir,
           }:
-          let
-            readmePath = rendered + "/README.md";
-            hasReadme = builtins.pathExists readmePath;
-          in
           {
             inherit name;
             manifest =
               resolved
               // (
-                if resolved ? markdown || !hasReadme then { } else { markdown = builtins.readFile readmePath; }
+                if resolved ? markdown || !(pages.has "README.md") then
+                  { }
+                else
+                  { markdown = pages.render "README.md"; }
               );
             static = staticDir;
           };

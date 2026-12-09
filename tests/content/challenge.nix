@@ -56,7 +56,7 @@ in
   };
 
   # solution param flows through without __CHANNEL__ substitution
-  # (substitution is manifest-only, matching labx semantics).
+  # (substitution is manifest-only).
   testMkChallengeSolutionPassedThroughUnsubstituted = {
     expr = built.dev._mockMkChallengeArgs.solution;
     expected = "# Answer for __CHANNEL__";

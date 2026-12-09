@@ -1,6 +1,6 @@
 # Tutorial content builder. In static mode (no source), forwards caller's
 # args unchanged to core.mkTutorial. In orchestrating mode (source given),
-# renders templates via labx and derives body from the rendered index.md.
+# renders index.md as a template and uses it as the body.
 {
   core,
   content,

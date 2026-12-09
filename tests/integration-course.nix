@@ -1,15 +1,14 @@
-# End-to-end course builds from source trees: the directory loader plus a
-# real `labx render` over tests/fixtures/content/courses. Covers what the
-# unit tests stub out: labx's output layout (lessons/ and modules/ are
-# stripped) and the per-node manifest.yaml that feeds lesson templates
-# their .Manifest / .Module / .Course.
+# End-to-end course builds from source trees: the directory loader plus
+# the real core builders over tests/fixtures/content/courses. Covers what
+# the unit tests record instead of building: the output layout (lessons/
+# and modules/ are stripped) and rendered pages landing in it.
 { pkgs, core }:
 let
   collectors = (import ../lib/loaders).content.mkCollectors {
     perKind.courses = core.content.mkCourse;
     inherit core;
     manifestArgs = name: _path: channel: { inherit name channel; };
-    templateDirs = _path: [ ];
+    templateDirs = path: [ (path + "/templates") ];
     data = _name: _path: { };
   };
 
@@ -39,7 +38,7 @@ pkgs.runCommand "niximiuz-integration-course"
       || fail "simple: root title should be DEV-prefixed"
     ! grep -q '^name:' "$s/index.md" || fail "simple: slug leaked into the root header"
     grep -q '^# DEV: Simple Course$' "$s/index.md" \
-      || fail "simple: root body not rendered through labx"
+      || fail "simple: root body not rendered"
     [ ! -e "$s/plan.md" ] || fail "simple: root author notes published"
     [ ! -e "$s/lessons" ] || fail "simple: lessons/ prefix not stripped"
 
@@ -52,7 +51,12 @@ pkgs.runCommand "niximiuz-integration-course"
     headerOnly "$l/00-index.md" || fail "simple: lesson 00-index.md should be header-only"
     [ "$(cat "$l/01-overview.md")" = "Lesson First of DEV: Simple Course (dev)" ] \
       || fail "simple: lesson page did not get the lesson's template data: $(cat "$l/01-overview.md")"
-    [ -f "$l/02-details.md" ] || fail "simple: second page missing"
+    grep -q '^apt-get install -y foo$' "$l/02-details.md" \
+      || fail "simple: readFileBlock not rendered: $(cat "$l/02-details.md")"
+    grep -q '^Questions about DEV: Simple Course? Ask the author.$' "$l/02-details.md" \
+      || fail "simple: course partial not rendered"
+    [ ! -e "$l/templates" ] || fail "simple: lesson templates/ published"
+    [ -f "$l/__static__/pic.svg" ] || fail "simple: lesson static/ not copied"
     [ ! -e "$l/NOTES.md" ] || fail "simple: lesson author notes published"
     [ ! -e "$l/resources" ] || fail "simple: lesson resources/ published"
     [ -f "$l/__static__/.keep" ] || fail "simple: lesson static/ not copied"

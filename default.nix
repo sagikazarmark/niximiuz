@@ -16,13 +16,12 @@
       channels ? [ "dev" ], # extra channels beyond "live"; empty = live-only
       vars ? { }, # moduleArgs pass-through (kubeVersion, ...)
 
-      # Per-entry data exposed to labx templates. Called with bakeScope
-      # curried in so repo-level wiring can reach module passthru. Each
-      # returned attribute becomes a `<key>.json` file; templates read
-      # them as `.Extra.<key>.*`. Repo-specific conventions (e.g. a
-      # `bake` key merging repo config with sibling vars.nix) live in
-      # the caller's flake.nix; compose `loaders.content.mkEntryData` if
-      # that pattern fits.
+      # Per-entry template data. Called with bakeScope curried in so
+      # repo-level wiring can reach module passthru. Templates read the
+      # returned attrset as `@data.<key>...@`. Repo-specific conventions
+      # (e.g. a `bake` key merging repo config with sibling vars.nix)
+      # live in the caller's flake.nix; compose
+      # `loaders.content.mkEntryData` if that pattern fits.
       data ?
         _scopeArgs: _name: _path:
         { },

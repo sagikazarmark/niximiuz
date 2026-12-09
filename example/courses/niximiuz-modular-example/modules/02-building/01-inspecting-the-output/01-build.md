@@ -3,7 +3,7 @@
 Build this course for the current channel:
 
 ```bash
-nix build .#course-niximiuz-modular-example-{{ .Channel }}
+nix build .#course-niximiuz-modular-example-@channel@
 ```
 
 Before any lessons you add, the output looks like this:

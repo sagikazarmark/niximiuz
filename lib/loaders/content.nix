@@ -51,7 +51,7 @@ let
     )
     // (extras name path channel);
 
-  # mkEntryData: factory for the per-entry `.Extra.bake.*` data fn. Merges
+  # mkEntryData: factory for the per-entry `@data.bake.*@` data fn. Merges
   # the caller-supplied `bakeConfigData` (static across entries) with a
   # sibling `vars.nix` when present. Entries without a `vars.nix` just
   # get `bakeConfigData`; callers that want a fallback (e.g. from
@@ -75,8 +75,8 @@ let
   # per-channel outputs), produces the same keys as
   # `baseDir -> { <entry> = <per-channel-drvs>; ... }` functions.
   #
-  # The flavor builder owns the authoring→core translation (labx render,
-  # body extraction, access control, etc.). This helper only walks the
+  # The flavor builder owns the authoring→core translation (template
+  # rendering, body extraction, access control, etc.). This helper only walks the
   # directory and wires each entry's path to its flavor builder.
   mkCollectors =
     {

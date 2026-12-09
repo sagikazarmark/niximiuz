@@ -1,1 +1,1 @@
-Lesson {{ .Manifest.Title }} in module {{ .Module.Title }}
+Lesson @manifest.title@ in module @module.title@

@@ -1,5 +1,5 @@
 # Challenge content builder. Adds `solution` to the default tutorial-style
-# shape by reading solution.md from the rendered output (when present).
+# shape by rendering solution.md (when present).
 {
   core,
   content,
@@ -13,13 +13,10 @@ in
     kind = "challenge";
     coreBuilder = core.mkChallenge;
     builderArgs =
-      args@{ rendered, ... }:
-      let
-        solutionPath = rendered + "/solution.md";
-      in
+      args@{ pages, ... }:
       common.defaultBuilderArgs args
       // {
-        solution = if builtins.pathExists solutionPath then builtins.readFile solutionPath else null;
+        solution = if pages.has "solution.md" then pages.render "solution.md" else null;
       };
   };
 }

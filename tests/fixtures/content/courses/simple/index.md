@@ -1,1 +1,1 @@
-# {{ .Manifest.Title }}
+# @manifest.title@

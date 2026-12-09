@@ -3,11 +3,11 @@
 Build the channel you are currently reading:
 
 ```bash
-nix build .#course-niximiuz-simple-example-{{ .Channel }}
+nix build .#course-niximiuz-simple-example-@channel@
 ```
 
-Pages are rendered with labx, so they can use its template data. The
-command above names the channel through `{{ "{{ .Channel }}" }}`.
+Pages are rendered as templates, so they can use the course's data. The
+command above names the channel through `{% "@channel@" %}`.
 
 The result contains the following publishable content:
 

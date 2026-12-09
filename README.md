@@ -10,8 +10,9 @@ Four layers, each usable on its own:
   `$out/content/...` file shapes). Plus yaml/image/resolve/utils/check
   helpers.
 - **Content** (`./lib/content`), authoring SDK on top of core. Adds
-  channels, access control, labx Go-template rendering, and
-  channel-iterating builders. This is the higher-level interface authors
+  channels, access control, markdown templating (rendered during
+  evaluation, see [Templates](#templates)), and channel-iterating
+  builders. This is the higher-level interface authors
   work against.
 - **Loaders** (`./lib/loaders`), directory-convention readers. Walk a
   repository laid out as `manifest.nix` + optional `bake.nix` / `vars.nix`
@@ -36,10 +37,7 @@ As a flake input:
   outputs = { self, nixpkgs, bake, niximiuz, ... }:
     let
       system = "aarch64-darwin";
-      pkgs = import nixpkgs {
-        inherit system;
-        overlays = [ niximiuz.overlays.default ];
-      };
+      pkgs = nixpkgs.legacyPackages.${system};
 
       content = niximiuz.mkContentPipeline {
         inherit pkgs;
@@ -56,10 +54,10 @@ As a flake input:
         # extraManifestLibExtensions = _name: _path: _channel: final: prev: {
         #   mkDefaultMachine = ...;
         # };
-        # Optional: per-entry data exposed to labx templates under
-        # `.Extra.<key>`. Called with `{ bakeScope }` curried in so the
-        # wiring can reach module passthru / sibling vars.nix. Compose
-        # `lib.loaders.content.mkEntryData` if the `.Extra.bake.*`
+        # Optional: per-entry data exposed to templates as `@data.<key>@`.
+        # Called with `{ bakeScope }` curried in so the wiring can reach
+        # module passthru / sibling vars.nix. Compose
+        # `lib.loaders.content.mkEntryData` if the `@data.bake.*@`
         # convention fits; otherwise return whatever shape your templates
         # want.
         # data = { bakeScope }: name: path: { ... };
@@ -93,15 +91,15 @@ For a complete runnable flake, see `./example/flake.nix`.
 | `lib.flake` | `{ pkgs }: → { flatten, wrapPaths, mkPackages }` | Flake-output shaping. Flatten nested content into `packages.<system>.*`. |
 | `mkContentPipeline` | `{ pkgs, bake, root, registry, ... }: → { bakeScope, bakeFiles, playgrounds, tutorials, challenges, trainings, courses }` | Top-level entrypoint. |
 | `mkPackages` | `{ pkgs, content }: → { "<kind>-<entry>-<channel>" = drv; ... }` | Shorthand for `lib.flake.mkPackages`. |
-| `overlays.default` | overlay providing `pkgs.labctl` + `pkgs.labx` | Required for labx rendering. |
-| `packages.*.{labctl, labx}` | CLI tools | Apply via the overlay or reference directly. |
+| `overlays.default` | overlay providing `pkgs.labctl` | For publishing; building content needs no extra tools. |
+| `packages.*.labctl` | CLI tool | Apply via the overlay or reference directly. |
 
 ## Pick the right layer
 
 - **Full preset**: use `mkContentPipeline`. Repo conventions baked in.
 - **Custom repo layout**: compose `lib.loaders` + `lib.content` + `lib.core` yourself. See `default.nix` for the reference composition.
 - **Custom content shape**: `lib.content` is the most repo-neutral.
-  Channels + labx + builders, no directory assumptions. Usable from
+  Channels + templates + builders, no directory assumptions. Usable from
   non-standard layouts or even programmatic manifest sources.
 - **No opinions at all**: use `lib.core` directly. You get the platform
   output contract and nothing else.
@@ -117,7 +115,7 @@ mkContentPipeline {
   defaultRoot         = "docker-image://.../rootfs:ubuntu-24-04";   # override if needed
   channels            = [ "dev" ];                                   # extra channels; "live" is always present
   vars                = { kubeVersion = "..."; ... };                 # moduleArgs passthrough
-  data                = { bakeScope }: name: path: { ... };          # per-entry template data (.Extra.*); default: empty
+  data                = { bakeScope }: name: path: { ... };          # per-entry template data (@data.*@); default: empty
   extraImageRoots     = [ ];                                         # extra dirs with bake.nix modules
 
   # Path overrides (defaults follow the standard layout)
@@ -147,7 +145,72 @@ layers instead of using the preset.
 - **Manifest lib**: every `manifest.nix` gets a `lib` attrset with
   `lib.hashedCover`; repos extend it with `extraManifestLibExtensions`.
 - **vars.nix sidecar**: per-entry `vars.nix` overrides (for both bake
-  modules and manifest `.Extra.bake.*` data) picked up automatically.
+  modules and template `@data.bake.*@` data) picked up automatically.
+
+## Templates
+
+Markdown pages (`index.md`, `solution.md`, a playground's `README.md`,
+course pages) are templates. They render while Nix evaluates, as plain
+string processing: no build step, no import-from-derivation, and it works
+under read-only evaluation (`nix-instantiate --eval`). Mistakes fail
+evaluation with the file and the offending markup in the message.
+
+### Data: `@path@`
+
+```markdown
+You are on **@channel@**, reading @manifest.title@ (k8s @data.bake.kubeVersion@).
+```
+
+| Root | Value |
+| --- | --- |
+| `channel` | the channel being built |
+| `manifest` | the entry's resolved manifest (camelCase keys, as in `manifest.nix`); on a lesson page, the lesson's |
+| `data` | what the pipeline's `data` hook returns for the entry |
+| `course`, `module` | on course pages: the course's and (modular courses) the module's manifest |
+| `args` | inside a partial: its `key="value"` arguments |
+
+Strings, numbers and booleans render as text; anything else is an error,
+as is a missing key under a known root. Text whose first segment is not a
+root (`user@example.com`, `@types/node@18`) is left alone.
+
+### Functions: `{% ... %}`
+
+```markdown
+{% readFileBlock "solution/install.sh" "download" | unindent %}
+```
+
+A directive calls a function with literal arguments: double-quoted strings
+(`\"` and `\\` escape) and integers. `|` pipes a result into the next
+function as its last argument. A bare string renders itself, which is how
+to write markup literally: `{% "@channel@" %}`, `{% "{%" %}`. Nothing else
+needs escaping: `{{ .Values.x }}` and `${{ github.ref }}` pass through.
+
+| Function | Result |
+| --- | --- |
+| `readFile path` | the file's content |
+| `readFileLine path n` | line `n` (1-based) |
+| `readFileRange path from to` | lines `from` to `to`, inclusive |
+| `readFileUntil path n` | lines 1 to `n` |
+| `readFileBlock path name` | the lines between `@block:name` and `@endblock` |
+| `unindent s` | `s` without the leading spaces its non-blank lines share |
+| `trim s` | `s` without surrounding whitespace |
+| `trimPrefix prefix s`, `trimSuffix suffix s` | `s` without `prefix` / `suffix` |
+| `include name key="value" ...` | the partial `templates/<name>.md`, rendered |
+
+Paths are relative to the page's directory (a lesson's directory, for
+course pages) and cannot leave it. File content is inserted as-is:
+`@...@` inside an embedded file is not substituted.
+
+Block markers sit in comments: `# @block:install` ... `# @endblock`.
+Blocks may nest or overlap: inside a block only a bare `@endblock` or its
+own `@endblock:<name>` closes it, and other blocks' markers are dropped
+from the output.
+
+Partials come from the pipeline's `templatesDir` (`_templates/`), then the
+entry's `templates/`, then, for lesson pages, the lesson's `templates/`;
+a later directory's file wins. A partial's final newline is dropped, so
+`{% include %}` works inline. The rendering functions are also available
+directly as `content.template.{render,renderFile,partialsFrom}`.
 
 ## Writing a manifest
 

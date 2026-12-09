@@ -51,6 +51,7 @@ let
       inherit (utils)
         buildTime
         readBlock
+        extractBlock
         toBuildArgs
         ;
       resolve = {

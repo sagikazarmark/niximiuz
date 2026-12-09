@@ -20,29 +20,6 @@ let
     core = recordingCore;
   };
 
-  # Stub labx rendering to hand the source tree through unchanged. This
-  # lets us exercise orchestrating-mode README fallback behavior without
-  # realizing the actual labx derivation in unit tests.
-  contentOrchestrating =
-    let
-      real = import ../../lib/content {
-        pkgs = mockPkgs;
-        core = recordingCore;
-      };
-      stub = real // {
-        renderWithLabx = { source, ... }: source;
-      };
-      playgroundBuilder = import ../../lib/content/builders/playground.nix {
-        pkgs = mockPkgs;
-        core = recordingCore;
-        content = stub;
-      };
-    in
-    stub
-    // {
-      inherit (playgroundBuilder) mkPlayground;
-    };
-
   authored = {
     name = "";
     title = "Etcd";
@@ -96,7 +73,7 @@ let
 
   sourceFixture = ../fixtures/content/playgrounds/etcd;
 
-  orchestratedReadmeFallback = contentOrchestrating.mkPlayground {
+  orchestratedReadmeFallback = contentR.mkPlayground {
     name = "etcd";
     source = sourceFixture;
     loadManifest =
@@ -107,7 +84,7 @@ let
       };
   };
 
-  orchestratedExplicitMarkdown = contentOrchestrating.mkPlayground {
+  orchestratedExplicitMarkdown = contentR.mkPlayground {
     name = "etcd";
     source = sourceFixture;
     loadManifest =

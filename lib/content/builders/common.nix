@@ -8,8 +8,11 @@
 # manifest (e.g. inject accessControl).
 #
 # Orchestrating mode (source != null): full translation. Per channel,
-# renders the source via labx. `builderArgs` callback produces the full
-# args for the core builder, gets { name, resolved, rendered, staticDir }.
+# pages in the source are rendered with content.template. `builderArgs`
+# callback produces the full args for the core builder, gets
+# { name, resolved, pages, staticDir }, where
+#   pages.has "solution.md"     whether the source has that file
+#   pages.render "solution.md"  its rendered text
 # `defaultBuilderArgs` captures the tutorial-style shape (manifest minus
 # name, body from index.md, static, .content-name rootFile) and kinds
 # compose off it as needed.
@@ -45,18 +48,40 @@ let
     {
       name,
       resolved,
-      rendered,
+      pages,
       staticDir,
     }:
     {
       inherit name;
       manifest = builtins.removeAttrs resolved [ "name" ];
-      body = builtins.readFile (rendered + "/index.md");
+      body = pages.render "index.md";
       static = staticDir;
       rootFiles = {
         ".content-name" = pkgs.writeText "content-name" resolved.name;
       };
     };
+
+  # templatePages: the `pages` helper for a source directory. `vars` are
+  # the template variables; `manifest` among them has its cover resolved
+  # to the `__static__/...` string it publishes as.
+  templatePages =
+    {
+      source,
+      partials,
+      vars,
+    }:
+    {
+      has = rel: builtins.pathExists (source + "/${rel}");
+      render =
+        rel:
+        content.template.renderFile {
+          dir = source;
+          inherit partials vars;
+        } (source + "/${rel}");
+    };
+
+  # templateManifest: a manifest as templates see it.
+  templateManifest = manifest: (core.lib.resolve.resolveCover manifest).manifest;
 
   mkChanneled =
     {
@@ -110,22 +135,15 @@ let
           resolved = content.resolveChannelFields channelName raw;
           finalManifest = postResolve channelConfig resolved;
 
-          rendered =
-            if source != null then
-              content.renderWithLabx {
-                inherit
-                  name
-                  source
-                  templateDirs
-                  data
-                  ;
-                channel = channelName;
-                manifest = finalManifest // {
-                  inherit kind;
-                };
-              }
-            else
-              null;
+          pages = templatePages {
+            inherit source;
+            partials = content.template.partialsFrom templateDirs;
+            vars = {
+              channel = channelName;
+              manifest = templateManifest (finalManifest // { inherit kind; });
+              inherit data;
+            };
+          };
 
           baseArgs =
             if source == null then
@@ -140,7 +158,7 @@ let
               # merge any caller-provided root sidecars that static mode would
               # have forwarded directly.
               applyRootFiles "content.mk${kind}.rootFiles" (builderArgs {
-                inherit name rendered;
+                inherit name pages;
                 resolved = finalManifest;
                 staticDir = autoStatic;
               }) rootFiles;
@@ -157,5 +175,11 @@ let
     );
 in
 {
-  inherit mkChanneled defaultBuilderArgs applyRootFiles;
+  inherit
+    mkChanneled
+    defaultBuilderArgs
+    applyRootFiles
+    templatePages
+    templateManifest
+    ;
 }

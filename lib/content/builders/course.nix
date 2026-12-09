@@ -5,23 +5,29 @@
 # and top-level accessControl is injected for public channels.
 #
 # Orchestrating mode (`source` given, as the directory loader does): the
-# course is read from disk in labx's course layout,
+# course is read from disk,
 #
 #   <course>/
 #     manifest.nix  index.md  static/  templates/
 #     lessons/<lesson>/             a simple course, or
 #     modules/<module>/<lesson>/    a modular course (not both)
 #
-# and rendered with one `labx render` pass over the whole tree. Every
-# module and lesson directory has a manifest.nix: a plain attrset, or a
-# function of the course manifest's args plus `nodeName` (its directory
-# name). `kind` is set from the node's position; `name` and `slug`, which
-# the platform requires, default to the directory name with and without
-# its number prefix. A lesson publishes its
-# numbered pages (`01-overview.md`, ...) and static/; anything else
-# (author notes, resources/) stays behind. Module and lesson 00-index.md
-# files are header-only, so `index.md` is rejected below the course root,
-# as are pages directly in a module.
+# and its pages are rendered with content.template. Every module and
+# lesson directory has a manifest.nix: a plain attrset, or a function of
+# the course manifest's args plus `nodeName` (its directory name). `kind`
+# is set from the node's position; `name` and `slug`, which the platform
+# requires, default to the directory name with and without its number
+# prefix. A lesson publishes its numbered pages (`01-overview.md`, ...)
+# and static/; anything else (author notes, resources/, templates/) stays
+# behind. Module and lesson 00-index.md files are header-only, so
+# `index.md` is rejected below the course root, as are pages directly in a
+# module.
+#
+# Templates see `@channel@`, `@course.*@` (the root manifest), `@data.*@`,
+# `@manifest.*@` (the page's own node: the course on index.md, the lesson
+# on lesson pages) and, in a modular course, `@module.*@`. A lesson's
+# `templates/` adds to (and overrides) the course's partials, and its
+# readFile* paths are relative to the lesson directory.
 {
   core,
   content,
@@ -52,19 +58,18 @@ let
 
   # discoverCourse: read the module/lesson tree under `source` at eval
   # time. Returns { <dir-name> = node; } where node is
-  #   { rel, out, kind, pages, children }
+  #   { rel, kind, pages, children }
   #   rel: source dir below the course root ("modules/01-a/01-b")
-  #   out: output dir below content/, where labx renders it ("01-a/01-b")
   #   pages: numbered page filenames to publish (lessons only)
   discoverCourse =
     fail: source:
     let
       nodesFrom =
-        mkNode: rel: outPrefix: names:
+        mkNode: rel: names:
         builtins.listToAttrs (
           map (n: {
             name = n;
-            value = mkNode "${rel}/${n}" "${outPrefix}${n}";
+            value = mkNode "${rel}/${n}";
           }) names
         );
 
@@ -76,7 +81,7 @@ let
           fail "${rel}: missing manifest.nix";
 
       lessonNode =
-        rel: out:
+        rel:
         let
           files = fileNames (source + "/${rel}");
         in
@@ -85,7 +90,7 @@ let
             fail "${rel}/index.md: a lesson's 00-index.md is header-only; move the text into a numbered page such as 01-overview.md"
           else
             {
-              inherit rel out;
+              inherit rel;
               kind = "lesson";
               pages = builtins.filter isNumberedPage files;
               children = { };
@@ -93,7 +98,7 @@ let
         );
 
       moduleNode =
-        rel: out:
+        rel:
         let
           dir = source + "/${rel}";
           strayPages = builtins.filter (n: n == "index.md" || isNumberedPage n) (fileNames dir);
@@ -110,10 +115,10 @@ let
             fail "${rel}: modules hold lessons, not pages (found ${builtins.concatStringsSep ", " strayPages}); move the text into a lesson"
           else
             {
-              inherit rel out;
+              inherit rel;
               kind = "module";
               pages = [ ];
-              children = nodesFrom lessonNode rel "${out}/" lessonDirs;
+              children = nodesFrom lessonNode rel lessonDirs;
             }
         );
 
@@ -123,9 +128,9 @@ let
     if hasLessons && hasModules then
       fail "a course has lessons/ or modules/, not both"
     else if hasLessons then
-      nodesFrom lessonNode "lessons" "" (dirNames (source + "/lessons"))
+      nodesFrom lessonNode "lessons" (dirNames (source + "/lessons"))
     else if hasModules then
-      nodesFrom moduleNode "modules" "" (dirNames (source + "/modules"))
+      nodesFrom moduleNode "modules" (dirNames (source + "/modules"))
     else
       { };
 
@@ -221,32 +226,21 @@ in
         if authoredKind != node.kind then
           fail "${node.rel}/manifest.nix: kind is \"${authoredKind}\", but this directory holds a ${node.kind}"
         else
-          # Defaulted here as well as in core so labx templates see them.
+          # Defaulted here as well as in core so templates see them.
           content.substituteChannel channelName (
             core.courseNodeDefaults (baseNameOf node.rel) raw // { inherit (node) kind; }
           );
 
-      toCoreNodes =
-        rendered: manifests: nodes:
-        builtins.mapAttrs (_: node: {
-          manifest = manifests.${node.rel};
-          static = optionalSourceDir source "${node.rel}/static";
-          contentFiles = builtins.listToAttrs (
-            map (page: {
-              name = page;
-              value = "${rendered}/${node.out}/${page}";
-            }) node.pages
-          );
-          children = toCoreNodes rendered manifests node.children;
-        }) nodes;
+      coursePartials = content.template.partialsFrom templateDirs;
 
       forChannelSource =
         channelName:
         let
           resolved = resolveRoot channelName;
+          rootManifest = resolved // {
+            kind = "course";
+          };
 
-          # Keyed by source dir; labx reads each node's manifest.yaml as
-          # that node's template data (.Manifest, .Module).
           manifests = builtins.listToAttrs (
             map (node: {
               name = node.rel;
@@ -254,28 +248,75 @@ in
             }) treeNodes
           );
 
-          rendered = content.renderWithLabx {
-            inherit
-              name
-              source
-              templateDirs
-              data
-              ;
+          baseVars = {
             channel = channelName;
-            manifest = resolved // {
-              kind = "course";
-            };
-            nodeManifests = manifests;
+            course = common.templateManifest rootManifest;
+            inherit data;
           };
+
+          # A lesson page, rendered in the lesson's directory with the
+          # lesson as `manifest` (and its module, if any, as `module`).
+          renderPage =
+            node: moduleVars: page:
+            let
+              dir = source + "/${node.rel}";
+            in
+            pkgs.writeText page (
+              content.template.renderFile {
+                inherit dir;
+                partials = coursePartials // content.template.partialsFrom [ (dir + "/templates") ];
+                vars =
+                  baseVars
+                  // moduleVars
+                  // {
+                    manifest = common.templateManifest manifests.${node.rel};
+                  };
+              } (dir + "/${page}")
+            );
+
+          toCoreNodes =
+            moduleVars: nodes:
+            builtins.mapAttrs (
+              _: node:
+              let
+                childModuleVars =
+                  if node.kind == "module" then
+                    { module = common.templateManifest manifests.${node.rel}; }
+                  else
+                    moduleVars;
+              in
+              {
+                manifest = manifests.${node.rel};
+                static = optionalSourceDir source "${node.rel}/static";
+                contentFiles = builtins.listToAttrs (
+                  map (page: {
+                    name = page;
+                    value = renderPage node moduleVars page;
+                  }) node.pages
+                );
+                children = toCoreNodes childModuleVars node.children;
+              }
+            ) nodes;
+
+          rootStatic = optionalDir (source + "/static");
 
           baseArgs = {
             inherit name;
             # Like other kinds: the slug goes to .content-name, not the header.
             manifest = builtins.removeAttrs resolved [ "name" ];
             body =
-              if builtins.pathExists (source + "/index.md") then builtins.readFile "${rendered}/index.md" else "";
-            static = optionalDir (source + "/static");
-            children = toCoreNodes rendered manifests tree;
+              if builtins.pathExists (source + "/index.md") then
+                content.template.renderFile {
+                  dir = source;
+                  partials = coursePartials;
+                  vars = baseVars // {
+                    manifest = baseVars.course;
+                  };
+                } (source + "/index.md")
+              else
+                "";
+            static = rootStatic;
+            children = toCoreNodes { } tree;
             rootFiles = {
               ".content-name" = pkgs.writeText "content-name" resolved.name;
             };

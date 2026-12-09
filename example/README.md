@@ -13,7 +13,7 @@ example/
 ├── playgrounds/
 │   └── niximiuz-example/: playground; builds a rootfs image
 ├── tutorials/
-│   └── niximiuz-example/: markdown + labx template variables
+│   └── niximiuz-example/: markdown + template variables
 ├── challenges/
 │   └── niximiuz-example/: index.md + solution.md
 └── courses/
@@ -38,14 +38,14 @@ nix build .#course-niximiuz-modular-example-dev         # modular course
 
 ## Authoring courses
 
-Courses use labx's course layout, with `manifest.nix` in place of
-`manifest.yaml`:
+Courses follow this layout:
 
 ```
 courses/<course>/
 ├── manifest.nix                   title, description, channels
 ├── index.md                       course introduction
 ├── static/                        optional, at any level
+├── templates/                     optional partials, also per lesson
 └── lessons/<lesson>/              simple course, or
     modules/<module>/<lesson>/     modular course (not both)
 ```
@@ -61,13 +61,40 @@ courses/<course>/
   metadata, so `index.md` is only allowed at the course root, and modules
   hold lessons, not pages.
 - Other files, such as notes to yourself, are not published.
-- Pages render through labx, so they can use `{{ .Channel }}`, the lesson's
-  `{{ .Manifest }}`, and `{{ .Course }}` / `{{ .Module }}`.
+- Pages are templates (see [Templates](#templates)). A lesson page sees
+  the lesson as `@manifest.*@`, plus `@course.*@` and, in a modular
+  course, `@module.*@`.
 
 Output is under `result/content/`: `index.md` at the root, then one
 directory per module and lesson with a `00-index.md` and the lesson's
 pages. The `lessons/` and `modules/` directories don't appear in it.
 `result/.content-name` holds the channel's slug for `just publish`.
+
+## Templates
+
+Markdown pages (`index.md`, `solution.md`, a playground's `README.md`,
+course pages) are rendered while Nix evaluates the flake:
+
+````markdown
+You are on **@channel@**, reading @manifest.title@ (k8s @data.bake.kubeVersion@).
+
+```bash
+{% readFileBlock "solution/install.sh" "download" | unindent %}
+```
+
+{% include "reporting-issues" what="tutorial" %}
+````
+
+- `@path@` inserts data: `channel`, `manifest`, `data` (from the
+  pipeline's `data` hook), and `course` / `module` on course pages. Other
+  `@...@` text, like an e-mail address, is left alone.
+- `{% ... %}` calls a function with quoted arguments. `|` pipes a result
+  into the next function as its last argument.
+- `include "name"` renders `templates/name.md`. Its `key="value"`
+  arguments are `@args.key@` inside the partial.
+- To write the markup literally, wrap it in a string: `{% "@channel@" %}`.
+
+See the niximiuz README for the full function list.
 
 ## Publishing
 

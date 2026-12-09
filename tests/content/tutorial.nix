@@ -59,7 +59,7 @@ in
   # ---------- passthrough to core ----------
 
   # `name` and `body` pass through unchanged (body is not channel-substituted;
-  # __CHANNEL__ substitution is manifest-only, matching labx semantics).
+  # __CHANNEL__ substitution is manifest-only).
   testMkTutorialNamePassedThrough = {
     expr = built.dev._mockMkTutorialArgs.name;
     expected = "lb-101";
