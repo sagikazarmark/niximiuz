@@ -85,6 +85,7 @@ let
         "templateDirs"
         "data"
         "rootFilesFor"
+        "manifestArgsFor"
       ];
 
       getManifest =
@@ -156,5 +157,5 @@ let
     );
 in
 {
-  inherit mkChanneled defaultBuilderArgs;
+  inherit mkChanneled defaultBuilderArgs applyRootFiles;
 }

@@ -145,6 +145,16 @@
             inherit pkgs;
             content = (self.lib.core { inherit pkgs; }).content;
           };
+
+          # Runs the real labx, so it needs the overlay.
+          integration-course =
+            let
+              pkgs' = pkgs.extend self.overlays.default;
+            in
+            import ./tests/integration-course.nix {
+              pkgs = pkgs';
+              core = self.lib.core { pkgs = pkgs'; };
+            };
         }
       );
     };

@@ -110,7 +110,7 @@ let
   listCpCmds =
     sources: target:
     map (
-      src: if isDir src then "cp -rf ${src}/. ${target}/" else "cp -f ${src} ${target}/${srcName src}"
+      src: if isDir src then "cp -rfL ${src}/. ${target}/" else "cp -f ${src} ${target}/${srcName src}"
     ) sources;
 
   # attrsCpCmds: explicit naming, key becomes the target filename.

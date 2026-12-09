@@ -56,6 +56,7 @@ in
         "templateDirs"
         "data"
         "rootFilesFor"
+        "manifestArgsFor"
         "body"
         "pages"
         "static"

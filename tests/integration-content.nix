@@ -76,8 +76,8 @@ let
             manifest = {
               kind = "lesson";
               title = "Lesson One";
+              description = "ref: oci://x:__CHANNEL__";
             };
-            body = "ref: oci://x:__CHANNEL__";
           };
         };
       };
@@ -178,13 +178,13 @@ pkgs.runCommand "niximiuz-integration-content"
       "$courseDev/content/01-module/00-index.md" \
       || fail "course dev: child module title should NOT be DEV-prefixed"
 
-    # __CHANNEL__ substitution reached into deeply-nested lesson body.
+    # __CHANNEL__ substitution reached into a deeply-nested lesson.
     grep -q 'ref: oci://x:dev' \
       "$courseDev/content/01-module/01-lesson/00-index.md" \
-      || fail "course dev: __CHANNEL__ not substituted in nested lesson body"
+      || fail "course dev: __CHANNEL__ not substituted in nested lesson"
     grep -q 'ref: oci://x:live' \
       "$courseLive/content/01-module/01-lesson/00-index.md" \
-      || fail "course live: __CHANNEL__ not substituted in nested lesson body"
+      || fail "course live: __CHANNEL__ not substituted in nested lesson"
 
     # =====================================================================
     # Vendor: channel split + content-name sidecar

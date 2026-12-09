@@ -110,6 +110,28 @@ pkgs.runCommand "niximiuz-integration"
   ''
     fail() { echo "integration: $1" >&2; exit 1; }
 
+    # The frontmatter is one block: the file opens with ---, and `kind:`
+    # sits before the closing ---. Guards against a YAML preamble (such as
+    # remarshal's "%YAML 1.1" / "---") ending the block early.
+    inFrontMatter() {
+      awk -v kind="$2" '
+        NR == 1 { if ($0 != "---") exit 1; next }
+        /^---$/ { exit !found }
+        $0 == "kind: " kind { found = 1 }
+        END { if (NR < 2) exit 1 }
+      ' "$1"
+    }
+    for f in \
+      "$tutorial/content/index.md:tutorial" \
+      "$challenge/content/index.md:challenge" \
+      "$course/content/index.md:course" \
+      "$course/content/01-module/00-index.md:module" \
+      "$course/content/01-module/01-lesson/00-index.md:lesson" \
+      "$vendor/content/index.md:page"; do
+      inFrontMatter "''${f%:*}" "''${f##*:}" \
+        || fail "''${f%:*}: kind ''${f##*:} not inside a single frontmatter block"
+    done
+
     # --- tutorial: plain cover, list-form contentFiles ----------------------
     [ -f "$tutorial/content/index.md" ] || fail "tutorial: content/index.md missing"
     grep -q '^kind: tutorial$' "$tutorial/content/index.md" \
@@ -164,6 +186,14 @@ pkgs.runCommand "niximiuz-integration"
       || fail "course: module 00-index.md missing"
     grep -q '^kind: module$' "$course/content/01-module/00-index.md" \
       || fail "course: module kind not carried through"
+    grep -q '^name: 01-module$' "$course/content/01-module/00-index.md" \
+      || fail "course: module name should default to its directory"
+    grep -q '^name: 01-lesson$' "$course/content/01-module/01-lesson/00-index.md" \
+      || fail "course: lesson name should default to its directory"
+    grep -q '^slug: module$' "$course/content/01-module/00-index.md" \
+      || fail "course: module slug should default to its name minus the number"
+    grep -q '^slug: lesson$' "$course/content/01-module/01-lesson/00-index.md" \
+      || fail "course: lesson slug should default to its name minus the number"
     [ -f "$course/content/01-module/01-lesson/00-index.md" ] \
       || fail "course: lesson 00-index.md missing"
     [ -f "$course/content/01-module/01-lesson/01-overview.md" ] \

@@ -1,8 +1,7 @@
 # niximiuz example
 
-A minimal content repository demonstrating `mkContentPipeline`. Each
-content kind has exactly one entry so the full authoring surface is
-covered without dragging in repo-specific conventions.
+A minimal content repository demonstrating `mkContentPipeline`. It includes a playground, a tutorial, a challenge,
+and two courses demonstrating flat lessons and lessons grouped into modules.
 
 ## Layout
 
@@ -14,8 +13,11 @@ example/
 │   └── niximiuz-example/: playground; builds a rootfs image
 ├── tutorials/
 │   └── niximiuz-example/: markdown + labx template variables
-└── challenges/
-    └── niximiuz-example/: index.md + solution.md
+├── challenges/
+│   └── niximiuz-example/: index.md + solution.md
+└── courses/
+    ├── niximiuz-simple-example/: course → lessons
+    └── niximiuz-modular-example/: course → modules → lessons
 ```
 
 ## Building
@@ -29,7 +31,42 @@ nix flake show                                          # list everything
 nix flake check                                         # build every content derivation
 nix build .#playground-hello-live                       # single entry
 nix build .#bake-hello-live                             # bake file for an image
+nix build .#course-niximiuz-simple-example-live         # flat course
+nix build .#course-niximiuz-modular-example-dev         # modular course
 ```
+
+## Authoring courses
+
+Courses use labx's course layout, with `manifest.nix` in place of
+`manifest.yaml`:
+
+```
+courses/<course>/
+├── manifest.nix                   title, description, channels
+├── index.md                       course introduction
+├── static/                        optional, at any level
+└── lessons/<lesson>/              simple course, or
+    modules/<module>/<lesson>/     modular course (not both)
+```
+
+- Every module and lesson directory has a `manifest.nix`: a plain attrset,
+  or a function taking the course manifest's arguments plus `nodeName`
+  (the directory's name). `kind` is set from the directory's position.
+  `name` and `slug` (both required by the platform) default to the
+  directory's name with and without its number prefix: `01-welcome` gets
+  `name = "01-welcome"` and `slug = "welcome"`.
+- A lesson's text lives in numbered pages (`01-overview.md`, ...). On
+  iximiuz Labs a module's or lesson's `00-index.md` carries only its
+  metadata, so `index.md` is only allowed at the course root, and modules
+  hold lessons, not pages.
+- Other files, such as notes to yourself, are not published.
+- Pages render through labx, so they can use `{{ .Channel }}`, the lesson's
+  `{{ .Manifest }}`, and `{{ .Course }}` / `{{ .Module }}`.
+
+Output is under `result/content/`: `index.md` at the root, then one
+directory per module and lesson with a `00-index.md` and the lesson's
+pages. The `lessons/` and `modules/` directories don't appear in it.
+`result/.content-name` holds the channel's slug for `just push`.
 
 ## Publishing
 

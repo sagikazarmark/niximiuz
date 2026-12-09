@@ -242,17 +242,19 @@ in
   };
 
   # ---------- mkCourses ----------
-  # Course is static-only (no labx orchestration). The collector walks the
-  # directory and each course's manifest.nix is loaded once; channel
-  # iteration happens inside content.mkCourse from the manifest's channels.
+  # The collector hands each course its source tree; content.mkCourse
+  # discovers lessons/ or modules/ below it.
 
   testMkCoursesDiscoversEntries = {
-    expr = builtins.attrNames courses;
-    expected = [ "khtw" ];
+    expr = builtins.sort builtins.lessThan (builtins.attrNames courses);
+    expected = [
+      "modular"
+      "simple"
+    ];
   };
 
   testMkCoursesProducesChannels = {
-    expr = builtins.sort builtins.lessThan (builtins.attrNames courses.khtw);
+    expr = builtins.sort builtins.lessThan (builtins.attrNames courses.simple);
     expected = [
       "dev"
       "live"
@@ -260,7 +262,22 @@ in
   };
 
   testMkCoursesCallsCoreBuilder = {
-    expr = courses.khtw.dev._kind;
+    expr = courses.simple.dev._kind;
     expected = "rec-course";
+  };
+
+  testMkCoursesBuildsLessonTree = {
+    expr = builtins.sort builtins.lessThan (builtins.attrNames courses.simple.dev._args.children);
+    expected = [
+      "01-first"
+      "02-second"
+    ];
+  };
+
+  # Node manifests see the same args as the course manifest (here the
+  # test's manifestArgs: name + channel) plus nodeName.
+  testMkCoursesNodeManifestArgs = {
+    expr = courses.simple.dev._args.children."01-first".manifest.description;
+    expected = "first lesson on dev (dev)";
   };
 }

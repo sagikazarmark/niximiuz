@@ -1,6 +1,6 @@
 { core, ... }:
 let
-  inherit (core) mkCourse checkCourseManifest;
+  inherit (core) mkCourse checkCourseManifest courseNodeDefaults;
 
   sampleManifest = {
     name = "khtw";
@@ -116,8 +116,111 @@ let
   };
 
   scriptMatches = pattern: s: builtins.match pattern s != null;
+
+  # Forces the build script, where node validation happens.
+  builds = drv: (builtins.tryEval (builtins.deepSeq drv.script true)).success;
+
+  lesson = title: {
+    manifest = {
+      kind = "lesson";
+      inherit title;
+    };
+  };
 in
 {
+  # --- courseNodeDefaults: name + slug, both required by the platform ---
+
+  testCourseNodeDefaultsFromDir = {
+    expr = courseNodeDefaults "03-metric-types" { title = "T"; };
+    expected = {
+      name = "03-metric-types";
+      slug = "metric-types";
+      title = "T";
+    };
+  };
+
+  testCourseNodeDefaultsUnnumberedDir = {
+    expr = (courseNodeDefaults "intro" { }).slug;
+    expected = "intro";
+  };
+
+  # The slug follows an authored name.
+  testCourseNodeDefaultsSlugFromAuthoredName = {
+    expr = courseNodeDefaults "01-x" { name = "02-custom"; };
+    expected = {
+      name = "02-custom";
+      slug = "custom";
+    };
+  };
+
+  testCourseNodeDefaultsAuthoredSlugKept = {
+    expr = (courseNodeDefaults "01-x" { slug = "mine"; }).slug;
+    expected = "mine";
+  };
+
+  # --- module/lesson 00-index.md is header-only ---
+
+  testMkCourseRootBodyAllowed = {
+    expr = builds (mkCourse {
+      name = "c";
+      manifest = sampleManifest;
+      body = "# Course text";
+    });
+    expected = true;
+  };
+
+  testMkCourseChildBodyRejected = {
+    expr = builds (mkCourse {
+      name = "c";
+      manifest = sampleManifest;
+      children."01-lesson" = lesson "L" // {
+        body = "text";
+      };
+    });
+    expected = false;
+  };
+
+  testMkCourseGrandchildBodyRejected = {
+    expr = builds (mkCourse {
+      name = "c";
+      manifest = sampleManifest;
+      children."01-module" = {
+        manifest = {
+          kind = "module";
+          title = "M";
+        };
+        children."01-lesson" = lesson "L" // {
+          body = "";
+        };
+      };
+    });
+    expected = false;
+  };
+
+  # --- course → module → lesson is as deep as it goes ---
+
+  testMkCourseTwoLevelsAllowed = {
+    expr = builds courseThreeDeep;
+    expected = true;
+  };
+
+  testMkCourseThreeLevelsRejected = {
+    expr = builds (mkCourse {
+      name = "c";
+      manifest = sampleManifest;
+      children."01-module" = {
+        manifest = {
+          kind = "module";
+          title = "M";
+        };
+        children."01-lesson" = lesson "L" // {
+          children."01-too-deep" = lesson "X";
+        };
+      };
+    });
+    expected = false;
+  };
+
   testMkCourseName = {
     expr = courseMinimal.name;
     expected = "khtw";

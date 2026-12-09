@@ -36,7 +36,10 @@
     pkgs.runCommand name { } ''
       {
         echo '---'
-        cat ${fmFile}
+        # formats.yaml (remarshal --to yaml-1.1) may open with a "%YAML 1.1"
+        # directive and a "---" document marker; inside frontmatter those
+        # would close the block early, so drop them.
+        sed -e '1{/^%YAML/d}' -e '1,2{/^---$/d}' ${fmFile}
         echo '---'
         echo ""
         cat ${bodyFile}
