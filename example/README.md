@@ -7,8 +7,8 @@ and two courses demonstrating flat lessons and lessons grouped into modules.
 
 ```
 example/
-├── flake.nix
-├── devenv.nix, devenv.yaml: tooling for the justfile
+├── flake.nix: niximiuz.mkFlake, the whole flake
+├── devenv.nix, devenv.yaml: the justfile's tools, from niximiuz's devenv module
 ├── justfile
 ├── playgrounds/
 │   └── niximiuz-example/: playground; builds a rootfs image
@@ -101,11 +101,13 @@ See the niximiuz README for the full function list.
 
 ## Publishing
 
-A `justfile` wraps the push workflow. Drop into the [devenv](https://devenv.sh)
-shell and go (docker with buildx comes from the host):
+A `justfile` wraps the push workflow. Drop into a shell with its tools
+(labctl, just, jq, yq) and go; docker with buildx and git come from the
+host. The flake's dev shell and the [devenv](https://devenv.sh) shell have
+the same tools: use either (CI uses devenv).
 
 ```bash
-devenv shell                                            # labctl + yq + jq + just
+nix develop                                             # or: devenv shell
 just build playground niximiuz-example live             # nix build → store path
 just check playground niximiuz-example staging          # build content + images, push nothing
 just deploy challenge niximiuz-example mark             # labctl content push (content only)

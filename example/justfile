@@ -1,8 +1,8 @@
 # niximiuz example: build, publish and release workflow.
 #
 # Recipes assume `labctl`, `docker` (with buildx), `yq`, `jq`, `git` and
-# `just` are on PATH. `devenv shell` from this directory provides everything
-# except docker and git, which are expected on the host.
+# `just` are on PATH. `nix develop` or `devenv shell` from this directory
+# provides everything except docker and git, which are expected on the host.
 #
 # `kind` is singular or plural everywhere (playground or playgrounds);
 # `env` is an environment: live, staging (what main deploys), or any other
