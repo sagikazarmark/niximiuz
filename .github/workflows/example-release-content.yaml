@@ -67,9 +67,11 @@ jobs:
       url: ${{ steps.url.outputs.url }}
 
     env:
+      TARGET: staging
       WAIT_FOR: Release to staging
 
-    steps:
+    # The same steps release to live: TARGET and WAIT_FOR tell them apart.
+    steps: &release
       - name: Validate inputs
         working-directory: .
         run: |
@@ -80,8 +82,7 @@ jobs:
 
       # Waits until the job named $WAIT_FOR in each run of `after` has
       # succeeded, so the content it refers to is out in this environment.
-      - &wait
-        name: Wait for earlier releases
+      - name: Wait for earlier releases
         if: inputs.after != ''
         working-directory: .
         timeout-minutes: 30
@@ -142,14 +143,14 @@ jobs:
         env:
           IXIMIUZ_SESSION_ID: ${{ secrets.IXIMIUZ_SESSION_ID }}
           IXIMIUZ_ACCESS_TOKEN: ${{ secrets.IXIMIUZ_ACCESS_TOKEN }}
-        run: devenv shell just publish "$KIND" "$NAME" staging
+        run: devenv shell just publish "$KIND" "$NAME" "$TARGET"
 
       - name: Look up the page URL
         id: url
         env:
           IXIMIUZ_SESSION_ID: ${{ secrets.IXIMIUZ_SESSION_ID }}
           IXIMIUZ_ACCESS_TOKEN: ${{ secrets.IXIMIUZ_ACCESS_TOKEN }}
-        run: echo "url=$(devenv shell just url "$KIND" "$NAME" staging | tail -n 1)" >> "$GITHUB_OUTPUT"
+        run: echo "url=$(devenv shell just url "$KIND" "$NAME" "$TARGET" | tail -n 1)" >> "$GITHUB_OUTPUT"
 
   live:
     name: Release to live
@@ -169,42 +170,7 @@ jobs:
       url: ${{ steps.url.outputs.url }}
 
     env:
+      TARGET: live
       WAIT_FOR: Release to live
 
-    steps:
-      - *wait
-
-      - name: Checkout repository
-        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          ref: ${{ inputs.ref || github.sha }}
-          persist-credentials: false
-
-      - name: Set up Docker Buildx
-        uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
-
-      - name: Log in to GitHub Container Registry
-        uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0
-        with:
-          registry: ghcr.io
-          username: ${{ github.actor }}
-          password: ${{ secrets.GITHUB_TOKEN }}
-
-      # The devenv config lives in example/: `devenv shell` builds it on first use.
-      - name: Set up devenv
-        uses: sagikazarmark/setup-devenv@c36f9e57ca50ee1a6dad1a05a1a684e321f8096a # v0.3.0
-        with:
-          build-shell: false
-
-      - name: Publish
-        env:
-          IXIMIUZ_SESSION_ID: ${{ secrets.IXIMIUZ_SESSION_ID }}
-          IXIMIUZ_ACCESS_TOKEN: ${{ secrets.IXIMIUZ_ACCESS_TOKEN }}
-        run: devenv shell just publish "$KIND" "$NAME" live
-
-      - name: Look up the page URL
-        id: url
-        env:
-          IXIMIUZ_SESSION_ID: ${{ secrets.IXIMIUZ_SESSION_ID }}
-          IXIMIUZ_ACCESS_TOKEN: ${{ secrets.IXIMIUZ_ACCESS_TOKEN }}
-        run: echo "url=$(devenv shell just url "$KIND" "$NAME" live | tail -n 1)" >> "$GITHUB_OUTPUT"
+    steps: *release
