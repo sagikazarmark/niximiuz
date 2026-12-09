@@ -51,8 +51,9 @@ let
 
   varPattern = "@([A-Za-z_][A-Za-z0-9_]*(\\.[A-Za-z0-9_-]+)*)@";
 
-  # `%}` ends a directive; nothing inside one can contain it.
-  directivePattern = "\\{%(([^%]|%[^}])*)%\\}";
+  # `%}` ends a directive; nothing inside one can contain it. Braces go in
+  # brackets: Nix on Linux (libstdc++) rejects `\\{` as an invalid escape.
+  directivePattern = "[{]%(([^%]|%[^}])*)%[}]";
 
   # One token, then the rest: a quoted string, a pipe, or a bare word.
   tokenPattern = "[[:space:]]*(\"([^\"\\\\]|\\\\.)*\"|\\||[^[:space:]|\"]+)(.*)";
