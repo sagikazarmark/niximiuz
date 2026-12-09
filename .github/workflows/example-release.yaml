@@ -3,11 +3,11 @@ name: Example release
 # Starts one "Example release content" run per changed example content item, so
 # each one gets its own approval for live and its own concurrency group.
 
+# Every push: a change outside example/ (the framework, a flake input) can
+# change what the example builds, and `just changed` tells.
 on:
   push:
     branches: [main]
-    paths:
-      - example/**
 
 permissions:
   contents: read

@@ -91,6 +91,11 @@
       mkEnvironmentPackages =
         { pkgs, content }: (import ./lib/flake { inherit pkgs; }).flattenEnvironment content;
 
+      # A JSON map of every entry to a hash of what it publishes, to find
+      # the entries two revisions publish differently. Equivalent to
+      # `(lib.flake { inherit pkgs; }).mkFingerprints content`.
+      mkFingerprints = { pkgs, content }: (import ./lib/flake { inherit pkgs; }).mkFingerprints content;
+
       overlays.default = import ./overlay.nix;
 
       packages = forAllSystems (

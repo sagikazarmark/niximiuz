@@ -160,8 +160,8 @@ shares one platform account, they can all see each other's workspaces.
 Three GitHub workflows release the example content:
 
 - **Example preview** (`.github/workflows/example-preview.yaml`): on a pull
-  request, `just changed` lists the entries whose files changed under
-  `example/`. Each one is published as a preview named
+  request, `just changed` lists the entries the PR changes (see below).
+  Each one is published as a preview named
   `<name>-pr-<number>` (`just preview`), with a `[PR-<number>]` title.
   Anyone with the link can open it, but it stays out of listings. Entries
   changed in the same PR refer to each other's previews (a tutorial to
@@ -171,16 +171,23 @@ Three GitHub workflows release the example content:
   secrets: they build content and images (`just check`) and push nothing.
   "Example preview checks" sums up the matrix as a single status check.
 - **Example release** (`.github/workflows/example-release.yaml`): on a push
-  to `main` that touches `example/`, starts one "Example release content"
-  run per changed entry. A first push or a force push releases everything.
+  to `main`, starts one "Example release content" run per changed entry. A
+  first push or a force push releases everything.
 - **Example release content** (`.github/workflows/example-release-content.yaml`):
   publishes one entry to staging, then to live once approved. Start it by hand
   to (re-)release a single entry. A newer release of the same entry
   cancels an older one, including one waiting for approval.
 
-Only changes under `example/<kind>s/<name>/` count. A change to the
-niximiuz framework itself releases nothing, even though it can change
-what the example builds: start "Example release content" by hand for it.
+An entry counts as changed when what it would publish changes, not when
+its files do. `just changed` builds the flake's `fingerprints` (a hash of
+each entry's output in every named environment, bake file included) at
+both revisions and compares them. So a change to shared files, to an
+entry another one refers to, to the niximiuz framework or to a flake
+input counts for exactly the entries whose output it changes, and a
+change that leaves the output alone (a comment, a refactor) counts for
+none. The base is the merge base of the two revisions; if its
+fingerprints don't build (they predate this, say), everything counts.
+Only committed changes count.
 
 To preview locally, against a made-up id:
 

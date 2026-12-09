@@ -80,6 +80,11 @@
         {
           preview = args: packagesOf (content.preview args);
           workspace = args: packagesOf (content.workspace args);
+
+          # `{ "<kind>/<entry>" = <sha256 of what it publishes>; }` as
+          # JSON: `just changed` compares two revisions' to find the
+          # entries to preview or release.
+          fingerprints = niximiuz.mkFingerprints { inherit pkgs content; };
         }
       );
 

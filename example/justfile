@@ -223,7 +223,12 @@ url kind name env=default_env:
     content_name=$(just --justfile "{{ justfile() }}" output-name "$out")
     just --justfile "{{ justfile() }}" page-url {{ kind }} "$content_name"
 
-# Only paths under this directory count. An empty base means everything.
+# Compares what each entry builds at the two revisions (the flake's
+# `fingerprints`), not which files changed: an entry counts when anything
+# it is built from changed what it would publish, the framework and flake
+# inputs included. The base is the merge base of the two revisions; an
+# empty base, or one whose fingerprints don't build, means everything.
+# Only committed changes count.
 [doc("Print the content changed between two git revisions as a JSON array of {kind, name}.")]
 changed base="" head="HEAD":
     #!/usr/bin/env bash
@@ -231,49 +236,39 @@ changed base="" head="HEAD":
 
     cd "{{ justfile_directory() }}"
 
-    base="{{ base }}"
-    head="{{ head }}"
+    top=$(git rev-parse --show-toplevel)
+    dir=$(git rev-parse --show-prefix)
+    dir="${dir%/}"
+    system=$(nix eval --impure --raw --expr builtins.currentSystem)
 
-    kinds=(playgrounds tutorials vendors challenges trainings courses)
-
-    # Entries (<kind dir>/<name>) that exist at the head revision. Paths are
-    # relative to this directory: git ls-tree prints them that way, and a
-    # `<rev>:./<path>` lookup reads them that way.
-    entries() {
-      for dir in "${kinds[@]}"; do
-        git ls-tree --name-only "$head" "$dir/" | while read -r path; do
-          if git cat-file -e "$head:./$path/manifest.nix" 2>/dev/null; then
-            echo "$path"
-          fi
-        done
-      done
+    # The fingerprints of a revision: {"<kind>/<name>": "<sha256>", ...}.
+    fingerprints() {
+      local rev out
+      rev=$(git rev-parse --verify --quiet "$1^{commit}") || return 1
+      out=$(nix build --no-link --print-out-paths \
+        "git+file://$top?rev=$rev${dir:+&dir=$dir}#legacyPackages.$system.fingerprints") || return 1
+      cat "$out"
     }
 
-    all=$(entries)
+    new=$(fingerprints "{{ head }}")
+    old='{}'
 
-    if [[ -z "$base" ]]; then
-      changed="$all"
-    else
-      # --relative: only files under this directory, relative to it.
-      files=$(git diff --name-only --relative "$base...$head")
-
-      changed=$(
-        while read -r file; do
-          [[ "$file" == */*/* ]] || continue
-          rest="${file#*/}"
-          entry="${file%%/*}/${rest%%/*}"
-          if grep -qxF "$entry" <<<"$all"; then
-            echo "$entry"
-          fi
-        done <<<"$files"
-      )
+    base="{{ base }}"
+    if [[ -n "$base" ]]; then
+      if ! merge_base=$(git merge-base "$base" "{{ head }}") || ! old=$(fingerprints "$merge_base"); then
+        echo "No fingerprints at $base: treating all content as changed" >&2
+        old='{}'
+      fi
     fi
 
-    sort -u <<<"$changed" | jq -Rnc '
-      [inputs
-        | select(test("^[a-z]+s/[a-z0-9][a-z0-9-]*$"))
+    jq -nc --argjson old "$old" --argjson new "$new" '
+      [$new
+        | to_entries[]
+        | select($old[.key] != .value)
+        | .key
         | split("/")
-        | {kind: (.[0] | rtrimstr("s")), name: .[1]}]
+        | {kind: .[0], name: .[1]}]
+      | sort_by(.kind, .name)
     '
 
 # Fail unless recipes may write to `env`: one is chosen, and it is not

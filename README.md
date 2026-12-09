@@ -79,6 +79,10 @@ As a flake input:
       legacyPackages.${system} = {
         preview = args: niximiuz.mkEnvironmentPackages { inherit pkgs; content = content.preview args; };
         workspace = args: niximiuz.mkEnvironmentPackages { inherit pkgs; content = content.workspace args; };
+
+        # JSON map of every entry to a hash of what it publishes: compare
+        # two revisions' to find the entries to preview or release.
+        fingerprints = niximiuz.mkFingerprints { inherit pkgs content; };
       };
     };
 }
@@ -96,10 +100,11 @@ For a complete runnable flake, see `./example/flake.nix`.
 | `lib.core` | `{ pkgs }: → core // { content = ... }` | Core primitives + content layer as `.content`. |
 | `lib.content` | `{ pkgs }: → content` | Content layer on its own (no core attached). |
 | `lib.loaders` | `{ bake, content }` | Directory-walk helpers. No `pkgs` at this layer. |
-| `lib.flake` | `{ pkgs }: → { flatten, flattenEnvironment, wrapPaths, mkPackages }` | Flake-output shaping. Flatten nested content into `packages.<system>.*`. |
+| `lib.flake` | `{ pkgs }: → { flatten, flattenEnvironment, wrapPaths, mkPackages, mkFingerprints }` | Flake-output shaping. Flatten nested content into `packages.<system>.*`. |
 | `mkContentPipeline` | `{ pkgs, bake, root, registry, ... }: → { bakeScope, bakeFiles, environments, forEnvironment, preview, playgrounds, tutorials, challenges, trainings, courses, vendors }` | Top-level entrypoint. |
 | `mkPackages` | `{ pkgs, content }: → { "<kind>-<entry>-<environment>" = drv; "bake-<module>" = drv; ... }` | Shorthand for `lib.flake.mkPackages`. |
 | `mkEnvironmentPackages` | `{ pkgs, content }: → { "<kind>-<entry>" = drv; ... }` | The same for one environment's content, such as `content.preview { ... }`. |
+| `mkFingerprints` | `{ pkgs, content }: → drv` | Builds a JSON object mapping `"<kind>/<entry>"` to a SHA-256 of what the entry publishes in every named environment. Two revisions' differ exactly for the entries whose output changed. |
 | `overlays.default` | overlay providing `pkgs.labctl` | For publishing; building content needs no extra tools. |
 | `packages.*.labctl` | CLI tool | Apply via the overlay or reference directly. |
 
