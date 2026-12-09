@@ -316,5 +316,5 @@ Fields available in `manifest.nix`:
 - `images`, when a bake module matches this entry, this is its
   `targets` attrset. Authors reach content-addressed refs via
   `images.<target>.passthru.imageRef`.
-- anything you injected in `extraManifestArgs` (pinDigest, personal
-  defaults, ...).
+- anything you injected in `extraManifestArgs` (personal defaults,
+  ...).

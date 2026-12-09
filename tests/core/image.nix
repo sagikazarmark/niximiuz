@@ -5,7 +5,6 @@ let
     shortHash
     tagTarget
     mkRef
-    mkPinDigest
     ;
 
   # ---------- content-addressed tagging fixtures ----------
@@ -60,19 +59,6 @@ let
       root = "docker-image://example:latest";
     };
   };
-
-  # ---------- digest fixtures ----------
-
-  digests = {
-    "ghcr.io/example/kubeadm:dev" = "sha256:abc123";
-    "ghcr.io/example/kubeadm:live" = "sha256:def456";
-  };
-  pinLenient = mkPinDigest { inherit digests; };
-  pinStrict = mkPinDigest {
-    inherit digests;
-    strict = true;
-  };
-  pinEmpty = mkPinDigest { };
 in
 {
   # ---------- hashTarget / shortHash ----------
@@ -238,46 +224,5 @@ in
       in
       ref == tagged.passthru.imageRef;
     expected = true;
-  };
-
-  # ---------- mkPinDigest ----------
-
-  testPinDigestAppendsDev = {
-    expr = pinLenient "oci://ghcr.io/example/kubeadm:dev";
-    expected = "oci://ghcr.io/example/kubeadm:dev@sha256:abc123";
-  };
-
-  testPinDigestAppendsLive = {
-    expr = pinLenient "oci://ghcr.io/example/kubeadm:live";
-    expected = "oci://ghcr.io/example/kubeadm:live@sha256:def456";
-  };
-
-  testPinDigestSkipsAlreadyPinned = {
-    expr = pinLenient "oci://ghcr.io/example/kubeadm:dev@sha256:existing";
-    expected = "oci://ghcr.io/example/kubeadm:dev@sha256:existing";
-  };
-
-  testPinDigestLenientMissingReturnsRef = {
-    expr = pinLenient "oci://ghcr.io/example/unknown:dev";
-    expected = "oci://ghcr.io/example/unknown:dev";
-  };
-
-  testPinDigestStrictMissingThrows = {
-    expr = (builtins.tryEval (pinStrict "oci://ghcr.io/example/unknown:dev")).success;
-    expected = false;
-  };
-
-  testPinDigestEmptyMapPassthrough = {
-    expr = pinEmpty "oci://ghcr.io/example/kubeadm:dev";
-    expected = "oci://ghcr.io/example/kubeadm:dev";
-  };
-
-  testPinDigestWorksWithInterpolation = {
-    expr =
-      let
-        channel = "dev";
-      in
-      pinLenient "oci://ghcr.io/example/kubeadm:${channel}";
-    expected = "oci://ghcr.io/example/kubeadm:dev@sha256:abc123";
   };
 }
