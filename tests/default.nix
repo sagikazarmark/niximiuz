@@ -30,6 +30,7 @@ let
     (import ./content/course.nix { inherit content mockPkgs core; })
     (import ./content/collectors.nix { inherit content mockPkgs core; })
     (import ./content/manifest-args.nix { inherit mockPkgs core; })
+    (import ./content/access-control.nix { inherit content mockPkgs core; })
   ];
 
   allTests = builtins.foldl' (acc: s: acc // s) { } subjects;

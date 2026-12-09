@@ -72,6 +72,22 @@ let
     ".content-name" = pkgs.writeText "content-name" name;
   };
 
+  # accessControlFile: the `.access-control.json` root file, for kinds
+  # whose access control is set through the platform's API rather than
+  # kept in their files: the access control `env` gives the authored
+  # manifest (content.environment.apiAccessControl), none when it gives
+  # none. Publishing applies the file.
+  accessControlFile =
+    kind: env: manifest:
+    let
+      accessControl = content.environment.accessControlFor env manifest;
+    in
+    lib.optionalAttrs (accessControl != null) {
+      ".access-control.json" = pkgs.writeText "access-control.json" (
+        builtins.toJSON (content.environment.apiAccessControl kind accessControl)
+      );
+    };
+
   # Default core-builder args for tutorial / training / challenge. Not
   # used by playground (no body) or course (renders its own tree).
   defaultBuilderArgs =
@@ -142,13 +158,16 @@ let
     );
 
   # mkBuilder: a content builder for one kind. `placeAccessControl` as for
-  # `resolve`; the builder takes the caller's `postResolve`.
+  # `resolve`; the builder takes the caller's `postResolve`. Unless
+  # `accessControlInFiles` (playgrounds, whose manifest is the only place
+  # the platform reads it from), the output carries `accessControlFile`.
   mkBuilder =
     {
       kind,
       coreBuilder,
       placeAccessControl ? noHook,
       builderArgs ? defaultBuilderArgs,
+      accessControlInFiles ? false,
     }:
     {
       name,
@@ -164,6 +183,8 @@ let
     }@args:
     let
       restArgs = builtins.removeAttrs args builderOnlyArgs;
+
+      accessControlRootFiles = if accessControlInFiles then { } else accessControlFile kind env manifest;
 
       resolved = resolve {
         inherit
@@ -188,33 +209,36 @@ let
       };
     in
     coreBuilder (
-      if source == null then
-        restArgs
-        // {
-          inherit name;
-          manifest = resolved;
-        }
-      else
-        # Orchestrating mode: hand off to the kind's builderArgs, then merge
-        # any caller-provided root sidecars.
-        applyRootFiles "${label kind}.rootFiles" (builderArgs {
-          inherit
-            name
-            env
-            source
-            templateDirs
-            templateFunctions
-            data
-            resolved
-            pages
-            args
-            ;
-          staticDir = (core.discoverAssets source).static;
-        }) rootFiles
+      applyRootFiles "${label kind}.rootFiles" (
+        if source == null then
+          restArgs
+          // {
+            inherit name;
+            manifest = resolved;
+          }
+        else
+          # Orchestrating mode: hand off to the kind's builderArgs, then merge
+          # any caller-provided root sidecars.
+          applyRootFiles "${label kind}.rootFiles" (builderArgs {
+            inherit
+              name
+              env
+              source
+              templateDirs
+              templateFunctions
+              data
+              resolved
+              pages
+              args
+              ;
+            staticDir = (core.discoverAssets source).static;
+          }) rootFiles
+      ) accessControlRootFiles
     );
 in
 {
   inherit
+    accessControlFile
     builderOnlyArgs
     contentNameFile
     defaultBuilderArgs

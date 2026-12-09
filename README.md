@@ -245,7 +245,7 @@ same.
 | --- | --- | --- | --- | --- |
 | name | `foo` | `foo-staging` | `foo-pr-6` | `foo-mark` |
 | title | `Foo Bar` | `[STAGING] Foo Bar` | `[PR-6] Foo Bar` | `[MARK] Foo Bar` |
-| access | `public = true` opens it up | as authored | anyone with the link, unlisted | as authored |
+| access | `public = true` opens it up | as authored, or the environment's `accessControl` | anyone with the link, unlisted | as authored |
 
 - **Names** come from the manifest's `name`, or the entry's directory name
   without one. The platform allows 5 to 80 characters; an authored name
@@ -254,11 +254,16 @@ same.
 - **Titles** must be 10 to 120 characters on the platform; an authored
   title gets 109, to leave room for `[PR-99999] `. Course module and
   lesson titles are not marked.
-- **Access control** lands where a kind keeps it in its files: under
-  `playground` for playgrounds, at the top of a course. `public = true`
-  in a manifest opens up the live copy to everyone; other environments
-  ignore it. Previews impose `previewAccessControl`. Tutorials,
-  challenges and the rest carry none in their files.
+- **Access control** comes from the environment: a named environment's
+  `accessControl` (see below), `previewAccessControl` for previews, and
+  `public = true` in a manifest for the live copy (other environments
+  ignore it). Without any, the copy keeps what it has on the platform
+  (owner-only for new content). Playgrounds carry it in their manifest
+  (under `playground`). Every other kind carries it as
+  `$out/.access-control.json`, for publishing to set through the
+  platform's API (the example's `just publish` does): `canPreview`
+  defaults to `canRead`, a challenge's `canReadSolution` to the owner
+  alone, and vendors drop `canStart`.
 - **References** to other entries go through `lib.nameOf kind entry` in
   manifests and `{% nameOf "kind" "entry" %}` in pages, which give the
   other entry's name in the same environment:
@@ -268,6 +273,26 @@ same.
 - **Collisions** fail evaluation: two entries of a kind with the same
   name, or an entry whose staging name is another entry's name
   (`foo-staging`, derived from `foo`, against a real `foo-staging`).
+
+To share staging with a group of people, give it an access control.
+`github:<handle>` names a person; the platform's
+[access control docs](https://labs.iximiuz.com/docs/content-authoring/access-control)
+list the other forms (`authenticated`, `student:<training>`, ...):
+
+```nix
+environments.staging.accessControl =
+  let
+    team = [ "owner" "github:alice" "github:bob" ];
+  in
+  {
+    canList = [ "owner" ];  # out of listings
+    canRead = team;
+    canStart = team;
+  };
+```
+
+Every kind gets the same lists, so a staging tutorial's playground is
+startable by everyone who can start the tutorial.
 
 Named environments are packages (`tutorial-foo-staging`). Previews and
 workspaces have arbitrary ids, which flake outputs can't enumerate, so

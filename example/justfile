@@ -153,17 +153,28 @@ push-output kind out:
 
     content_name=$(just --justfile "{{ justfile() }}" output-name "$out")
 
+    singular="{{ kind }}"
+    singular="${singular%s}"
+
     echo "Deploying $content_name from $dir"
-    case "{{ kind }}" in
-      playground|playgrounds)
+    case "$singular" in
+      playground)
         labctl playground update "$content_name" --dir "$dir" --force
         ;;
       *)
-        singular="{{ kind }}"
-        singular="${singular%s}"
         labctl content push --dir "$dir" --force "$singular" "$content_name"
         ;;
     esac
+
+    # Content other than playgrounds keeps no access control in its files:
+    # the build hands over what the environment gives, if anything, to
+    # set through the API the way the web UI does. Without it, the
+    # platform's access control stays as it is.
+    if [[ -f "$out/.access-control.json" ]]; then
+      echo "Setting access control of $content_name"
+      jq -c '{accessControl: .}' "$out/.access-control.json" \
+        | labctl api "/${singular}s/$content_name" --method PATCH --input - --silent
+    fi
 
 # Push content to the platform via labctl, without its images.
 deploy kind name env=target_env:
@@ -354,28 +365,12 @@ preview kind name id result="":
     kind="{{ kind }}"
     kind="${kind%s}"
 
-    # The preview's name, title and (for playgrounds) access control come
-    # from the build.
+    # The preview's name, title and access control (anyone with the link,
+    # out of listings) come from the build.
     just --justfile "{{ justfile() }}" publish "$kind" {{ name }} {{ id }}
 
     out=$(just --justfile "{{ justfile() }}" build "$kind" {{ name }} {{ id }})
     preview_name=$(just --justfile "{{ justfile() }}" output-name "$out")
-
-    # Other content has no access control in its files: set it through the
-    # API, the way the web UI does. Anyone with the link can open the
-    # preview, but it stays out of listings.
-    if [[ "$kind" != playground ]]; then
-      echo "==> Open up access..."
-      case "$kind" in
-        vendor) access='{"canList": ["owner"], "canPreview": ["anyone"], "canRead": ["anyone"]}' ;;
-        # Setting access control replaces all of it, and a challenge must
-        # say who reads its solution: only the owner, as on the platform.
-        challenge) access='{"canList": ["owner"], "canPreview": ["anyone"], "canRead": ["anyone"], "canStart": ["anyone"], "canReadSolution": ["owner"]}' ;;
-        *) access='{"canList": ["owner"], "canPreview": ["anyone"], "canRead": ["anyone"], "canStart": ["anyone"]}' ;;
-      esac
-      jq -nc --argjson access "$access" '{accessControl: $access}' \
-        | labctl api "/${kind}s/$preview_name" --method PATCH --input - --silent
-    fi
 
     url=$(just --justfile "{{ justfile() }}" page-url "$kind" "$preview_name")
     echo "==> Preview: ${url:-$preview_name}"

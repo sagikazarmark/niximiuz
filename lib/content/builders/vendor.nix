@@ -86,7 +86,10 @@ in
         manifest = builtins.removeAttrs resolved [ "name" ];
         pages = sourcePages;
         static = sourceStatic;
-        rootFiles = sourceRootFiles // common.contentNameFile resolved.name;
+        rootFiles =
+          sourceRootFiles
+          // common.contentNameFile resolved.name
+          // common.accessControlFile "vendor" env manifest;
       }
     );
 }

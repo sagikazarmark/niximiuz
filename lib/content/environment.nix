@@ -162,6 +162,24 @@ let
     else
       null;
 
+  # apiAccessControl: the access control to set through the platform's
+  # API for a `kind` that doesn't keep it in its files (all but
+  # playgrounds), from the one `accessControlFor` gives. Setting it
+  # replaces all of it, so every dimension the kind has gets a value:
+  # `canPreview` (the intro before the full body) defaults to `canRead`,
+  # and a challenge's `canReadSolution` to the owner alone, so that
+  # opening a challenge up doesn't give its solution away. Vendors have
+  # nothing to start, so they drop `canStart`.
+  apiAccessControl =
+    kind: accessControl:
+    let
+      withPreview =
+        lib.optionalAttrs (accessControl ? canRead) { canPreview = accessControl.canRead; }
+        // lib.optionalAttrs (kind == "challenge") { canReadSolution = [ "owner" ]; }
+        // accessControl;
+    in
+    if kind == "vendor" then builtins.removeAttrs withPreview [ "canStart" ] else withPreview;
+
   # The environment `kind`/`entry` is published in, seen from `env`.
   environmentOf =
     env: kind: entry:
@@ -216,6 +234,7 @@ in
     publicAccessControl
     defaultAccessControl
     accessControlFor
+    apiAccessControl
     environmentOf
     nameOf
     checkUnique
