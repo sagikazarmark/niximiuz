@@ -34,6 +34,7 @@ in
     kind = "playground";
     coreBuilder = core.mkPlayground;
     inherit placeAccessControl;
+    accessControlInFiles = true;
 
     builderArgs =
       {
