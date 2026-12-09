@@ -42,15 +42,10 @@ jobs:
         id: changed
         env:
           BEFORE: ${{ github.event.before }}
+        # The first push to the branch (BEFORE is all zeros) or a force push
+        # (BEFORE is gone) has no merge base: `just changed` releases everything.
         run: |
           set -o pipefail
-
-          # The first push to the branch, or a force push, has no usable base: release everything.
-          if [[ "$BEFORE" =~ ^0+$ ]] || ! git cat-file -e "$BEFORE^{commit}" 2>/dev/null; then
-            echo "::notice::No usable base commit ($BEFORE), releasing all content"
-            BEFORE=""
-          fi
-
           matrix=$(devenv shell just changed "$BEFORE" "$GITHUB_SHA" | tail -n 1)
           echo "Changed content: $matrix"
           if ! jq -e 'type == "array"' <<<"$matrix" > /dev/null; then

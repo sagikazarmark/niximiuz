@@ -256,7 +256,7 @@ changed base="" head="HEAD":
     base="{{ base }}"
     if [[ -n "$base" ]]; then
       if ! merge_base=$(git merge-base "$base" "{{ head }}") || ! old=$(fingerprints "$merge_base"); then
-        echo "No fingerprints at $base: treating all content as changed" >&2
+        echo "No usable base at $base (no merge base with {{ head }}, or no fingerprints): treating all content as changed" >&2
         old='{}'
       fi
     fi
