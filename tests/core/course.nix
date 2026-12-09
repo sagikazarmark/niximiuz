@@ -23,12 +23,14 @@ let
       "01-intro" = {
         manifest = {
           kind = "module";
+          description = "A module.";
           title = "Intro";
         };
       };
       "02-body" = {
         manifest = {
           kind = "module";
+          description = "A module.";
           title = "Body";
         };
       };
@@ -42,12 +44,14 @@ let
       "03-control-plane" = {
         manifest = {
           kind = "module";
+          description = "A module.";
           title = "Control Plane";
         };
         children = {
           "02-kube-apiserver" = {
             manifest = {
               kind = "lesson";
+              description = "A lesson.";
               title = "API Server";
             };
             contentFiles = {
@@ -68,6 +72,7 @@ let
       "01-intro" = {
         manifest = {
           kind = "lesson";
+          description = "A lesson.";
           title = "Intro";
         };
         static = ../fixtures/discover;
@@ -91,6 +96,7 @@ let
       "01-intro" = {
         manifest = {
           kind = "lesson";
+          description = "A lesson.";
           title = "Intro";
         };
         contentFiles = [ ../fixtures/discover/regular-file.txt ];
@@ -108,6 +114,7 @@ let
       "01-intro" = {
         manifest = {
           kind = "lesson";
+          description = "A lesson.";
           title = "Intro";
           cover = ../fixtures/discover/regular-file.txt;
         };
@@ -123,6 +130,7 @@ let
   lesson = title: {
     manifest = {
       kind = "lesson";
+      description = "A lesson.";
       inherit title;
     };
   };
@@ -158,6 +166,28 @@ in
     expected = "mine";
   };
 
+  # --- modules and lessons need a description ---
+
+  testMkCourseChildWithoutDescriptionRejected = {
+    expr = builds (mkCourse {
+      name = "c";
+      manifest = sampleManifest;
+      children."01-lesson".manifest = {
+        kind = "lesson";
+        title = "L";
+      };
+    });
+    expected = false;
+  };
+
+  testMkCourseRootDescriptionOptional = {
+    expr = builds (mkCourse {
+      name = "c";
+      manifest = builtins.removeAttrs sampleManifest [ "description" ];
+    });
+    expected = true;
+  };
+
   # --- module/lesson 00-index.md is header-only ---
 
   testMkCourseRootBodyAllowed = {
@@ -187,6 +217,7 @@ in
       children."01-module" = {
         manifest = {
           kind = "module";
+          description = "A module.";
           title = "M";
         };
         children."01-lesson" = lesson "L" // {
@@ -211,6 +242,7 @@ in
       children."01-module" = {
         manifest = {
           kind = "module";
+          description = "A module.";
           title = "M";
         };
         children."01-lesson" = lesson "L" // {

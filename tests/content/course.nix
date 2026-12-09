@@ -209,10 +209,20 @@ in
     ];
   };
 
-  # Lesson pages see the lesson as manifest, plus the course and env.
+  # Lesson pages see the lesson as manifest, plus the course and env. A
+  # page is a unit: its leading heading is the unit's title, its file name
+  # without the number prefix the unit's name.
   testMkCourseSourceLessonPageRendered = {
     expr = simpleDev.children."01-first".contentFiles."01-overview.md".text;
-    expected = "Lesson First of [DEV] Simple Course (dev)\n";
+    expected = ''
+      ---
+      kind: unit
+      title: "Overview"
+      name: "overview"
+      ---
+
+      Lesson First of [DEV] Simple Course (dev)
+    '';
   };
 
   # Blocks resolve in the lesson's directory; partials
@@ -220,7 +230,11 @@ in
   testMkCourseSourceLessonPageFunctions = {
     expr = simpleDev.children."01-first".contentFiles."02-details.md".text;
     expected = ''
-      # Details
+      ---
+      kind: unit
+      title: "Details"
+      name: "details"
+      ---
 
       ```sh
       apt-get install -y foo
@@ -322,7 +336,15 @@ in
 
   testMkCourseSourceModularLessonPageRendered = {
     expr = modularDev.children."01-intro".children."01-welcome".contentFiles."01-overview.md".text;
-    expected = "Lesson Welcome in module Intro\n";
+    expected = ''
+      ---
+      kind: unit
+      title: "Welcome to Intro"
+      name: "overview"
+      ---
+
+      Lesson Welcome in module Intro
+    '';
   };
 
   testMkCourseSourceModularLessonKind = {
@@ -330,13 +352,10 @@ in
     expected = "lesson";
   };
 
-  testMkCourseSourcePublicAccessControl = {
+  # The platform rejects accessControl in a course's files: it goes
+  # through the API, like a tutorial's.
+  testMkCourseSourceNoAccessControlInManifest = {
     expr = modularLive.manifest ? accessControl;
-    expected = true;
-  };
-
-  testMkCourseSourcePublicAccessControlRootOnly = {
-    expr = modularLive.children."01-intro".manifest ? accessControl;
     expected = false;
   };
 
@@ -349,6 +368,11 @@ in
 
   testMkCourseSourceRejectsLessonsAndModules = {
     expr = invalidBuilds "both";
+    expected = false;
+  };
+
+  testMkCourseSourceRejectsPageWithoutTitle = {
+    expr = invalidBuilds "page-without-title";
     expected = false;
   };
 
@@ -409,19 +433,14 @@ in
     expected = false;
   };
 
-  testMkCourseLivePublicHasTopLevelAccessControl = {
-    expr = liveArgs.manifest.accessControl;
-    expected = content.publicAccessControl;
-  };
-
-  testMkCourseDevNoAccessControl = {
-    expr = devArgs.manifest ? accessControl;
+  testMkCourseLivePublicNoAccessControlInManifest = {
+    expr = liveArgs.manifest ? accessControl;
     expected = false;
   };
 
-  testMkCoursePreviewAccessControl = {
-    expr = previewArgs.manifest.accessControl;
-    expected = preview.accessControl;
+  testMkCoursePreviewNoAccessControlInManifest = {
+    expr = previewArgs.manifest ? accessControl;
+    expected = false;
   };
 
   # The children tree passes through as given: no title prefix, no
@@ -433,14 +452,15 @@ in
 
   # ---------- caller postResolve hook ----------
 
+  # The hook sees the resolved manifest, which carries no access control.
   testMkCourseCallerPostResolveComposesAfterLib = {
     expr = hookedPreviewArgs.manifest._sawAccessControl;
-    expected = true;
+    expected = false;
   };
 
   testMkCourseSourceCallerPostResolve = {
     expr = hookedSimplePreview.manifest._sawAccessControl;
-    expected = true;
+    expected = false;
   };
 
   # ---------- error cases ----------

@@ -2,7 +2,8 @@
 #
 # Static mode (no `source`): the caller supplies the `children` tree,
 # which passes through as given. The root manifest is resolved for the
-# environment, with top-level accessControl when the environment sets one.
+# environment. Access control is set through the platform's API, like a
+# tutorial's (common.accessControlFile): course files can't carry it.
 #
 # Orchestrating mode (`source` given, as the directory loader does): the
 # course is read from disk,
@@ -18,9 +19,11 @@
 # directory name). `kind`
 # is set from the node's position; `name` and `slug`, which the platform
 # requires, default to the directory name with and without its number
-# prefix. A lesson publishes its numbered pages (`01-overview.md`, ...)
-# and static/; anything else (author notes, resources/, templates/) stays
-# behind. Module and lesson 00-index.md files are header-only, so
+# prefix; modules and lessons need a description. A lesson publishes its
+# numbered pages (`01-overview.md`, ...) as units and its static/;
+# anything else (author notes, resources/, templates/) stays behind. A
+# page starts with its title as a `# Heading`, which becomes the unit's
+# title; the unit's name is the file name without its number prefix. Module and lesson 00-index.md files are header-only, so
 # `index.md` is rejected below the course root, as are pages directly in a
 # module.
 #
@@ -38,6 +41,29 @@ let
   common = import ./common.nix { inherit core content pkgs; };
 
   isNumberedPage = n: builtins.match "[0-9]+-.*\\.md" n != null;
+
+  # splitTitle: a page's leading `# Title` line (after blank lines) and
+  # the rest, or null without one. Line by line: what `.` matches across
+  # newlines differs between Nix's regex engines on Linux and macOS.
+  splitTitle =
+    text:
+    let
+      blank = l: builtins.match "[[:space:]]*" l != null;
+      dropBlank = ls: if ls != [ ] && blank (builtins.head ls) then dropBlank (builtins.tail ls) else ls;
+      rest = dropBlank (pkgs.lib.splitString "\n" text);
+      heading =
+        if rest == [ ] then
+          null
+        else
+          builtins.match "#[[:space:]]+(.*[^[:space:]])[[:space:]]*" (builtins.head rest);
+    in
+    if heading == null then
+      null
+    else
+      {
+        title = builtins.head heading;
+        body = builtins.concatStringsSep "\n" (dropBlank (builtins.tail rest));
+      };
 
   namesWhere =
     pred: dir:
@@ -137,12 +163,6 @@ let
   flattenTree =
     nodes: builtins.concatMap (n: [ n ] ++ flattenTree n.children) (builtins.attrValues nodes);
 
-  # Top-level accessControl, when the environment gives one (playgrounds
-  # nest it under manifest.playground instead).
-  placeAccessControl =
-    accessControl: resolved:
-    if accessControl != null then resolved // { inherit accessControl; } else resolved;
-
   # builderArgs for orchestrating mode: the course tree read from `source`.
   # Besides the common args, takes `nodeManifestArgs`: the args for module
   # and lesson manifest.nix functions (the collector passes the same args
@@ -212,21 +232,34 @@ let
         } path;
 
       # A lesson page, rendered in the lesson's directory with the lesson
-      # as `manifest` (and its module, if any, as `module`).
+      # as `manifest` (and its module, if any, as `module`), as a unit: its
+      # leading `# Title` line becomes the unit's title.
       renderPage =
         node: moduleVars: page:
         let
           dir = source + "/${node.rel}";
-        in
-        pkgs.writeText page (
-          renderIn dir (coursePartials // content.template.partialsFrom [ (dir + "/templates") ]) (
+          rendered = renderIn dir (coursePartials // content.template.partialsFrom [ (dir + "/templates") ]) (
             baseVars
             // moduleVars
             // {
               manifest = common.templateManifest manifests.${node.rel};
             }
-          ) (dir + "/${page}")
-        );
+          ) (dir + "/${page}");
+          unit = splitTitle rendered;
+        in
+        if unit == null then
+          fail "${node.rel}/${page}: a page starts with its title, as a \"# Heading\" line"
+        else
+          # JSON strings are YAML scalars: the title needs no escaping of
+          # its own.
+          pkgs.writeText page ''
+            ---
+            kind: unit
+            title: ${builtins.toJSON unit.title}
+            name: ${builtins.toJSON (builtins.head (builtins.match "[0-9]+-(.+)[.]md" page))}
+            ---
+
+            ${unit.body}'';
 
       toCoreNodes =
         moduleVars: nodes:
@@ -270,7 +303,6 @@ in
   mkCourse = common.mkBuilder {
     kind = "course";
     coreBuilder = core.mkCourse;
-    inherit placeAccessControl;
     builderArgs = sourceArgs;
   };
 }

@@ -3,7 +3,7 @@
 # generated YAML / frontmatter.
 #
 # Only checks content-specific behavior (derived names, title markers,
-# accessControl placement). Core's own integration check already covers
+# accessControl placement: playgrounds only). Core's own integration check already covers
 # generic builder behavior.
 { pkgs, content }:
 let
@@ -64,12 +64,14 @@ let
         "01-module" = {
           manifest = {
             kind = "module";
+            description = "A module.";
             title = "Module One";
           };
           children = {
             "01-lesson" = {
               manifest = {
                 kind = "lesson";
+                description = "A lesson.";
                 title = "Lesson One";
               };
             };
@@ -150,14 +152,13 @@ pkgs.runCommand "niximiuz-integration-content"
       || fail "course live: name should be as authored"
     grep -q '^title: K8s the Hard Way$' "$courseLive/content/index.md" \
       || fail "course live: title should be unprefixed"
-    grep -q '^accessControl:' "$courseLive/content/index.md" \
-      || fail "course live: public course lacks accessControl"
     grep -q '^title: .\[DEV\] K8s the Hard Way.$' "$courseDev/content/index.md" \
       || fail "course dev: title should be marked"
-    grep -q '^accessControl:' "$courseDev/content/index.md" \
-      && fail "course dev: public should only open up live"
-    grep -q '^accessControl:' "$coursePreview/content/index.md" \
-      || fail "course preview: the environment's access control is missing"
+    # The platform rejects accessControl in a course's files.
+    for course in "$courseLive" "$courseDev" "$coursePreview"; do
+      grep -q 'accessControl' "$course/content/index.md" \
+        && fail "course: courses carry no access control in their files"
+    done
 
     # Child titles pass through as authored.
     grep -q '^title: Module One$' "$courseDev/content/01-module/00-index.md" \

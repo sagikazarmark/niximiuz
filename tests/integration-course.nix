@@ -58,7 +58,11 @@ pkgs.runCommand "niximiuz-integration-course"
     grep -q '^description: first lesson on dev$' "$l/00-index.md" \
       || fail "simple: lesson manifest did not get the environment"
     headerOnly "$l/00-index.md" || fail "simple: lesson 00-index.md should be header-only"
-    [ "$(cat "$l/01-overview.md")" = "Lesson First of [DEV] Simple Course (dev)" ] \
+    grep -q '^kind: unit$' "$l/01-overview.md" || fail "simple: page should be a unit"
+    grep -q '^title: "Overview"$' "$l/01-overview.md" || fail "simple: unit title should be the page's heading"
+    grep -q '^name: "overview"$' "$l/01-overview.md" || fail "simple: unit name should be the page's file name"
+    grep -q '^# Overview' "$l/01-overview.md" && fail "simple: the heading should leave the unit's text"
+    [ "$(tail -n 1 "$l/01-overview.md")" = "Lesson First of [DEV] Simple Course (dev)" ] \
       || fail "simple: lesson page did not get the lesson's template data: $(cat "$l/01-overview.md")"
     grep -q '^apt-get install -y foo$' "$l/02-details.md" \
       || fail "simple: readFileBlock not rendered: $(cat "$l/02-details.md")"
@@ -81,7 +85,7 @@ pkgs.runCommand "niximiuz-integration-course"
 
     m="$modularLive/content"
 
-    grep -q '^accessControl:' "$m/index.md" || fail "modular: public live course lacks accessControl"
+    grep -q 'accessControl' "$m/index.md" && fail "modular: courses carry no access control in their files"
     grep -q '^kind: module$' "$m/01-intro/00-index.md" || fail "modular: module kind missing"
     grep -q '^name: 01-intro$' "$m/01-intro/00-index.md" \
       || fail "modular: module name should default to its directory"
@@ -92,7 +96,9 @@ pkgs.runCommand "niximiuz-integration-course"
     headerOnly "$m/01-intro/00-index.md" || fail "modular: module 00-index.md should be header-only"
     [ ! -e "$m/01-intro/OUTLINE.md" ] || fail "modular: module author notes published"
     [ ! -e "$m/modules" ] || fail "modular: modules/ prefix not stripped"
-    [ "$(cat "$m/01-intro/01-welcome/01-overview.md")" = "Lesson Welcome in module Intro" ] \
+    grep -q '^title: "Welcome to Intro"$' "$m/01-intro/01-welcome/01-overview.md" \
+      || fail "modular: unit title should render templates"
+    [ "$(tail -n 1 "$m/01-intro/01-welcome/01-overview.md")" = "Lesson Welcome in module Intro" ] \
       || fail "modular: lesson page did not get module template data: $(cat "$m/01-intro/01-welcome/01-overview.md")"
     grep -q '^kind: lesson$' "$m/01-intro/01-welcome/00-index.md" || fail "modular: lesson kind missing"
     [ -f "$m/02-deep/__static__/.keep" ] || fail "modular: module static/ not copied"
