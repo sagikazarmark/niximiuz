@@ -10,6 +10,9 @@
   # Anyone can find and start the live playground.
   public = true;
 
+  # The playground to build on, needed to create it on the platform.
+  base = "flexbox";
+
   categories = [ "linux" ];
 
   playground = {

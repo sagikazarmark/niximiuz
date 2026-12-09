@@ -341,7 +341,12 @@ ensure kind name dir:
     case "$kind" in
       playground)
         manifest="{{ dir }}/manifest.yaml"
-        labctl playground create --quiet --base "$(yq -r .base "$manifest")" --file "$manifest" "{{ name }}"
+        base=$(yq -r '.base // ""' "$manifest")
+        if [[ -z "$base" ]]; then
+          echo "Playground {{ name }} has no base: set one in its manifest (e.g. base = \"flexbox\")" >&2
+          exit 1
+        fi
+        labctl playground create --quiet --base "$base" --file "$manifest" "{{ name }}"
         ;;
       *)
         # create pulls sample files unless the target directory exists: hand it an empty one.
