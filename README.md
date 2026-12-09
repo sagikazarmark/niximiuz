@@ -25,7 +25,67 @@ Four layers, each usable on its own:
 
 ## Usage
 
-As a flake input:
+A content repository's whole flake, for a repository in the standard
+layout (`playgrounds/<name>/manifest.nix`, `tutorials/<name>/manifest.nix`,
+..., with optional `bake.nix` / `vars.nix` sidecars next to each
+playground):
+
+```nix
+{
+  inputs = {
+    nixpkgs.url = "github:NixOS/nixpkgs/nixos-unstable";
+    bake.url = "github:sagikazarmark/nix-docker-bake";
+    niximiuz.url = "github:sagikazarmark/niximiuz";  # example URL
+    niximiuz.inputs.nixpkgs.follows = "nixpkgs";
+  };
+
+  outputs = { nixpkgs, bake, niximiuz, ... }:
+    niximiuz.mkFlake {
+      inherit nixpkgs;
+      bake = bake.lib;
+      root = ./.;
+      registry = "ghcr.io/you/your-labs";
+      # Any other mkContentPipeline argument (vars, environments, data,
+      # extraManifestLibExtensions, ...), and optionally `systems`.
+    };
+}
+```
+
+That gives, for every system:
+
+- `packages.<system>.<kind>-<entry>-<environment>` and `bake-<module>`
+  ([`mkPackages`](#flake-outputs)).
+- `legacyPackages.<system>.preview { id; include; }` and `.workspace { ... }`:
+  the on-demand environments, `<kind>-<entry>` derivations (see
+  [Environments](#environments)).
+- `legacyPackages.<system>.fingerprints`: a JSON map of every entry to a
+  hash of what it publishes. Compare two revisions' to find the entries
+  to preview or release.
+- `checks.<system>`: every package, so `nix flake check` builds every entry.
+- `devShells.<system>.default`: the tools publishing takes (labctl, just,
+  jq, yq). docker (with buildx) and git come from the host.
+
+For a complete runnable repository, see `./example`.
+
+### A devenv shell instead
+
+Building content stays in the flake, but the shell can come from
+[devenv](https://devenv.sh), with the same tools as the flake's dev shell:
+
+```yaml
+# devenv.yaml
+inputs:
+  niximiuz:
+    url: github:sagikazarmark/niximiuz  # example URL
+    flake: false
+imports:
+  - niximiuz/devenv
+```
+
+### Composing the pipeline yourself
+
+For arguments that depend on `pkgs`, other outputs or another naming
+scheme, call `mkContentPipeline` and the projections directly:
 
 ```nix
 {
@@ -88,11 +148,6 @@ As a flake input:
 }
 ```
 
-That assumes your repo follows the standard layout:
-`playgrounds/<name>/manifest.nix`, `tutorials/<name>/manifest.nix`, etc.,
-and optional `bake.nix` / `vars.nix` sidecars next to each playground.
-For a complete runnable flake, see `./example/flake.nix`.
-
 ## Flake outputs
 
 | Output | Signature | Notes |
@@ -101,6 +156,7 @@ For a complete runnable flake, see `./example/flake.nix`.
 | `lib.content` | `{ pkgs }: → content` | Content layer on its own (no core attached). |
 | `lib.loaders` | `{ bake, content }` | Directory-walk helpers. No `pkgs` at this layer. |
 | `lib.flake` | `{ pkgs }: → { flatten, flattenEnvironment, wrapPaths, mkPackages, mkFingerprints }` | Flake-output shaping. Flatten nested content into `packages.<system>.*`. |
+| `mkFlake` | `{ nixpkgs, systems ? <4 systems>, ... }: → { packages, legacyPackages, checks, devShells }` | A content repository's whole flake; the rest of the arguments go to `mkContentPipeline` (without `pkgs`). See [Usage](#usage). |
 | `mkContentPipeline` | `{ pkgs, bake, root, registry, ... }: → { bakeScope, bakeFiles, environments, forEnvironment, preview, playgrounds, tutorials, challenges, trainings, courses, vendors }` | Top-level entrypoint. |
 | `mkPackages` | `{ pkgs, content }: → { "<kind>-<entry>-<environment>" = drv; "bake-<module>" = drv; ... }` | Shorthand for `lib.flake.mkPackages`. |
 | `mkEnvironmentPackages` | `{ pkgs, content }: → { "<kind>-<entry>" = drv; ... }` | The same for one environment's content, such as `content.preview { ... }`. |

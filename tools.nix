@@ -1,0 +1,11 @@
+# The tools a content repository's recipes use: labctl to publish, just to
+# run the recipes, jq and yq to read their output. docker (with buildx) and
+# git are expected on the host. Shared by mkFlake's dev shell and the devenv
+# module, so both give the same tools.
+{ pkgs }:
+[
+  (pkgs.callPackage ./packages/labctl.nix { })
+  pkgs.just
+  pkgs.jq
+  pkgs.yq-go
+]

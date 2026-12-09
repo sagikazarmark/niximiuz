@@ -96,6 +96,12 @@
       # `(lib.flake { inherit pkgs; }).mkFingerprints content`.
       mkFingerprints = { pkgs, content }: (import ./lib/flake { inherit pkgs; }).mkFingerprints content;
 
+      # A content repository's whole flake: packages, previews and
+      # workspaces, fingerprints, checks and a dev shell, for every
+      # system. Takes `nixpkgs`, optional `systems` and mkContentPipeline's
+      # arguments (without `pkgs`). See lib/flake/mk-flake.nix.
+      mkFlake = import ./lib/flake/mk-flake.nix { inherit (import ./.) mkContentPipeline; };
+
       overlays.default = import ./overlay.nix;
 
       packages = forAllSystems (
