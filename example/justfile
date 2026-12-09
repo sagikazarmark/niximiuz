@@ -90,6 +90,34 @@ content-dir kind name env=default_env:
     out=$(just --justfile "{{ justfile() }}" build {{ kind }} {{ name }} {{ env }})
     printf '%s/content\n' "$out"
 
+# Run docker buildx bake on a bake file. On GitHub Actions, each target
+# reads and writes the Actions cache, under a scope of its own (the
+# image's repository, without the tag) so images don't evict each other's
+# cache. A failed cache write doesn't fail the build. The workflow exposes
+# the cache's URL and token (crazy-max/ghaction-github-runtime): steps
+# that run buildx themselves don't get them otherwise.
+[private]
+docker-bake file *args:
+    #!/usr/bin/env bash
+    set -euo pipefail
+
+    flags=()
+    if [[ "${GITHUB_ACTIONS:-}" == true ]]; then
+      while IFS= read -r flag; do
+        flags+=("$flag")
+      done < <(jq -r '
+        .target | to_entries[]
+        | .key as $target
+        | ((.value.tags // [])[0] // $target
+            | sub(":[^:/]*$"; "")
+            | gsub("[^A-Za-z0-9._-]"; "-")) as $scope
+        | "--set=\($target).cache-from=type=gha,scope=\($scope)",
+          "--set=\($target).cache-to=type=gha,mode=max,ignore-error=true,scope=\($scope)"
+      ' "{{ file }}")
+    fi
+
+    docker buildx bake ${flags[@]+"${flags[@]}"} -f "{{ file }}" {{ args }}
+
 # Build the images of an image module via docker buildx bake.
 bake name *target:
     #!/usr/bin/env bash
@@ -100,7 +128,7 @@ bake name *target:
       echo "No bake file for '{{ name }}'" >&2
       exit 1
     fi
-    docker buildx bake -f "$bake" {{ target }}
+    just --justfile "{{ justfile() }}" docker-bake "$bake" {{ target }}
 
 # Build and push the images of an image module via docker buildx bake.
 bake-push name *target:
@@ -112,7 +140,7 @@ bake-push name *target:
       echo "No bake file for '{{ name }}'" >&2
       exit 1
     fi
-    docker buildx bake --push -f "$bake" {{ target }}
+    just --justfile "{{ justfile() }}" docker-bake "$bake" --push {{ target }}
 
 # Print the platform name of a built content output.
 [private]
@@ -198,7 +226,7 @@ publish kind name env=target_env *target:
 
     if [[ -f "$out/docker-bake.json" ]]; then
       echo "==> Bake + push images..."
-      docker buildx bake --push -f "$out/docker-bake.json" {{ target }}
+      just --justfile "{{ justfile() }}" docker-bake "$out/docker-bake.json" --push {{ target }}
     else
       echo "==> No bake file produced, skipping image push"
     fi
@@ -220,7 +248,7 @@ check kind name env=default_env:
 
     if [[ -f "$out/docker-bake.json" ]]; then
       echo "==> Bake images..."
-      docker buildx bake -f "$out/docker-bake.json"
+      just --justfile "{{ justfile() }}" docker-bake "$out/docker-bake.json"
     else
       echo "==> No bake file produced, skipping image build"
     fi
