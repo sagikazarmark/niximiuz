@@ -172,7 +172,12 @@ Three GitHub workflows release the example content:
   "Example preview checks" sums up the matrix as a single status check.
 - **Example release** (`.github/workflows/example-release.yaml`): on a push
   to `main`, starts one "Example release content" run per changed entry. A
-  first push or a force push releases everything.
+  first push or a force push releases everything. Playgrounds go first:
+  the other entries of the push wait for every playground's release to
+  reach staging before their own staging release, and likewise for live,
+  so a tutorial never goes out before a new playground it uses. Approve
+  the playgrounds for live first; an entry approved earlier waits up to
+  30 minutes, then fails and needs a re-run.
 - **Example release content** (`.github/workflows/example-release-content.yaml`):
   publishes one entry to staging, then to live once approved. Start it by hand
   to (re-)release a single entry. A newer release of the same entry

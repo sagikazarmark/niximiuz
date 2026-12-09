@@ -2,6 +2,7 @@ name: Example release
 
 # Starts one "Example release content" run per changed example content item, so
 # each one gets its own approval for live and its own concurrency group.
+# Playgrounds go first: the other runs wait for theirs in each environment.
 
 # Every push: a change outside example/ (the framework, a flake input) can
 # change what the example builds, and `just changed` tells.
@@ -82,13 +83,35 @@ jobs:
             echo
           } >> "$GITHUB_STEP_SUMMARY"
 
-          jq -c '.[]' <<<"$MATRIX" | while read -r entry; do
-            kind=$(jq -r .kind <<<"$entry")
-            name=$(jq -r .name <<<"$entry")
+          # Start a release of kind/name; print its run ID. `after` lists runs it waits for.
+          release() {
+            local kind=$1 name=$2 after=$3 id
+            echo "Starting release of $kind/$name" >&2
+            id=$(gh api -X POST "repos/$REPO/actions/workflows/example-release-content.yaml/dispatches" \
+              -f ref=main -f "inputs[kind]=$kind" -f "inputs[name]=$name" -f "inputs[ref]=$GITHUB_SHA" \
+              -f "inputs[after]=$after" -F return_run_details=true \
+              --jq '.workflow_run_id')
+            if [[ ! "$id" =~ ^[0-9]+$ ]]; then
+              echo "::error::No run ID for the release of $kind/$name: $id"
+              exit 1
+            fi
+            echo "- [\`$kind/$name\`]($GITHUB_SERVER_URL/$REPO/actions/runs/$id)" >> "$GITHUB_STEP_SUMMARY"
+            echo "$id"
+          }
 
-            echo "Starting release of $kind/$name"
-            gh workflow run example-release-content.yaml --repo "$REPO" --ref main \
-              -f kind="$kind" -f name="$name" -f ref="$GITHUB_SHA"
+          # Playgrounds first: other content can refer to them, so it waits
+          # for their releases to reach each environment before its own.
+          playgrounds=()
+          while read -r name; do
+            id=$(release playground "$name" "")
+            playgrounds+=("$id")
+          done < <(jq -r '.[] | select(.kind == "playground") | .name' <<<"$MATRIX")
 
-            echo "- \`$kind/$name\`" >> "$GITHUB_STEP_SUMMARY"
-          done
+          after=""
+          if (( ${#playgrounds[@]} > 0 )); then
+            after=$(printf '%s\n' "${playgrounds[@]}" | jq -sc .)
+          fi
+
+          while IFS=$'\t' read -r kind name; do
+            release "$kind" "$name" "$after" > /dev/null
+          done < <(jq -r '.[] | select(.kind != "playground") | [.kind, .name] | @tsv' <<<"$MATRIX")

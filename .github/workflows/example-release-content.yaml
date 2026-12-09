@@ -3,6 +3,8 @@ name: Example release content
 run-name: Release example ${{ inputs.kind }}/${{ inputs.name }}
 
 # Started by the Example release workflow for each changed content item, or by hand to (re-)release one.
+# The Example release workflow releases playgrounds first: the other content of the
+# same push waits, environment by environment, for the playgrounds' runs (`after`).
 on:
   workflow_dispatch:
     inputs:
@@ -23,6 +25,11 @@ on:
         type: string
       ref:
         description: Commit to release (defaults to the tip of main)
+        required: false
+        type: string
+        default: ""
+      after:
+        description: Runs of this workflow to wait for, as a JSON array of run IDs (each job waits for the same job in them)
         required: false
         type: string
         default: ""
@@ -51,12 +58,16 @@ jobs:
     timeout-minutes: 60
 
     permissions:
+      actions: read
       contents: read
       packages: write
 
     environment:
       name: staging
       url: ${{ steps.url.outputs.url }}
+
+    env:
+      WAIT_FOR: Release to staging
 
     steps:
       - name: Validate inputs
@@ -66,6 +77,44 @@ jobs:
             echo "::error::Invalid content name: $NAME"
             exit 1
           fi
+
+      # Waits until the job named $WAIT_FOR in each run of `after` has
+      # succeeded, so the content it refers to is out in this environment.
+      - &wait
+        name: Wait for earlier releases
+        if: inputs.after != ''
+        working-directory: .
+        timeout-minutes: 30
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+          AFTER: ${{ inputs.after }}
+        run: |
+          if ! jq -e 'type == "array" and all(.[]; type == "number")' <<<"$AFTER" > /dev/null; then
+            echo "::error::after must be a JSON array of run IDs, got: $AFTER"
+            exit 1
+          fi
+
+          for id in $(jq -r '.[]' <<<"$AFTER"); do
+            url="$GITHUB_SERVER_URL/$REPO/actions/runs/$id"
+            while :; do
+              job=$(gh api "repos/$REPO/actions/runs/$id/jobs" \
+                --jq '[.jobs[] | select(.name == env.WAIT_FOR)] | first // {} | [.status // "", .conclusion // ""] | @tsv') || job=""
+              IFS=$'\t' read -r status conclusion <<<"$job" || true
+
+              if [[ "$status" == completed ]]; then
+                if [[ "$conclusion" == success ]]; then
+                  echo "$url: \"$WAIT_FOR\" succeeded"
+                  break
+                fi
+                echo "::error::$url: \"$WAIT_FOR\" ended with $conclusion. Release it first, then re-run this job."
+                exit 1
+              fi
+
+              echo "Waiting for $url: \"$WAIT_FOR\" is ${status:-not started}"
+              sleep 30
+            done
+          done
 
       - name: Checkout repository
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -110,6 +159,7 @@ jobs:
     timeout-minutes: 60
 
     permissions:
+      actions: read
       contents: read
       packages: write
 
@@ -118,7 +168,12 @@ jobs:
       name: release
       url: ${{ steps.url.outputs.url }}
 
+    env:
+      WAIT_FOR: Release to live
+
     steps:
+      - *wait
+
       - name: Checkout repository
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
