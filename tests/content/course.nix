@@ -194,7 +194,7 @@ in
   };
 
   testMkCourseSourceLessonStatic = {
-    expr = simpleDev.children."01-first".static == simpleSrc + "/lessons/01-first/static";
+    expr = simpleDev.children."01-first".static == [ "${simpleSrc}/lessons/01-first/static" ];
     expected = true;
   };
 
@@ -262,7 +262,7 @@ in
 
   # Module dirs hold lessons; static/ is not one.
   testMkCourseSourceModuleStaticIsNotALesson = {
-    expr = modularDev.children."02-deep".static == modularSrc + "/modules/02-deep/static";
+    expr = modularDev.children."02-deep".static == [ "${modularSrc}/modules/02-deep/static" ];
     expected = true;
   };
 

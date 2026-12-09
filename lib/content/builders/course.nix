@@ -44,6 +44,12 @@ let
   isDirAt = p: builtins.pathExists p && builtins.readFileType p == "directory";
   optionalDir = p: if isDirAt p then p else null;
 
+  # A node's static/ as a path inside the course's own store copy rather
+  # than a store path of its own, so relative symlinks into the rest of the
+  # course (e.g. ../../../../static/x.svg) still resolve when copied.
+  optionalSourceDir =
+    source: rel: if isDirAt (source + "/${rel}") then [ "${source}/${rel}" ] else null;
+
   # discoverCourse: read the module/lesson tree under `source` at eval
   # time. Returns { <dir-name> = node; } where node is
   #   { rel, out, kind, pages, children }
@@ -224,7 +230,7 @@ in
         rendered: manifests: nodes:
         builtins.mapAttrs (_: node: {
           manifest = manifests.${node.rel};
-          static = optionalDir (source + "/${node.rel}/static");
+          static = optionalSourceDir source "${node.rel}/static";
           contentFiles = builtins.listToAttrs (
             map (page: {
               name = page;

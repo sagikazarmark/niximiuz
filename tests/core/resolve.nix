@@ -130,7 +130,7 @@ in
       let
         cmds = makeFilesCmds ../fixtures/discover "/target";
       in
-      scriptMatches ".*cp -rf .*/. /target/.*" cmds;
+      scriptMatches ".*cp -rfL .*/. /target/.*" cmds;
     expected = true;
   };
 
@@ -154,7 +154,7 @@ in
           ../fixtures/discover/regular-file.txt
         ] "/target";
       in
-      (scriptMatches ".*cp -rf .*" cmds) && (scriptMatches ".*cp -f .*regular-file.*" cmds);
+      (scriptMatches ".*cp -rfL .*" cmds) && (scriptMatches ".*cp -f .*regular-file.*" cmds);
     expected = true;
   };
 
