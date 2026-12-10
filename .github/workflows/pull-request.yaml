@@ -1,14 +1,13 @@
-# Shared: previews a pull request's changed content. Pushes each
-# changed entry as a preview (pr-<number>) and tests them, comments the
-# links on the pull request, and removes the previews when it closes. A
-# pull request from a fork or from Dependabot gets no secrets: its
-# changed entries are only built. Called by a content repository's
-# Preview workflow, on pull_request (opened, synchronize, reopened,
-# closed): `uses:
-# sagikazarmark/niximiuz/.github/workflows/preview.yaml@<ref>`.
+# Shared: a pull request's CI. Pushes each changed entry as a preview
+# (pr-<number>) and tests it, comments the links on the pull request, and
+# removes the previews when it closes. A pull request from a fork or from
+# Dependabot gets no secrets: its changed entries are only built. Called
+# by a content repository's Pull request workflow, on pull_request
+# (opened, synchronize, reopened, closed): `uses:
+# sagikazarmark/niximiuz/.github/workflows/pull-request.yaml@<ref>`.
 # The caller grants contents: read, packages: write and pull-requests:
 # write, and sets the concurrency group.
-name: Preview
+name: Pull request
 
 on:
   workflow_call:
@@ -426,7 +425,7 @@ jobs:
 
   # Single required status check: matrix job names change from PR to PR.
   ok:
-    name: Preview checks
+    name: Checks
     runs-on: ubuntu-latest
     needs: [detect, build, preview, test]
     if: always() && github.event.action != 'closed'

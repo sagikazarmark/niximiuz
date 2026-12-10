@@ -1,7 +1,7 @@
 # Shared: tests content against iximiuz Labs, one job per test and tier.
 # Called by a content repository's workflows (`uses:
 # sagikazarmark/niximiuz/.github/workflows/test.yaml@<ref>`), by
-# hand through a workflow_dispatch caller, and by Preview and Deploy.
+# hand through a workflow_dispatch caller, and by Pull request and Deploy.
 name: Test
 
 on:

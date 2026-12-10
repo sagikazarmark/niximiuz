@@ -325,14 +325,14 @@ repository calls each from a short workflow of its own:
 
 | Shared workflow | Caller (trigger) | What it does |
 | --- | --- | --- |
-| `preview.yaml` | Preview (`pull_request`: opened, synchronize, reopened, closed) | Pushes each changed entry as a preview (`pr-<number>`), tests them, comments the links; removes the previews on close. A fork's PR only builds. |
+| `pull-request.yaml` | Pull request (`pull_request`: opened, synchronize, reopened, closed) | Pushes each changed entry as a preview (`pr-<number>`), tests them, comments the links; removes the previews on close. A fork's PR only builds. |
 | `release.yaml` | Release (`push` to the default branch) | Starts one Deploy run per changed entry. |
 | `deploy.yaml` | Deploy (`workflow_dispatch`: `kind`, `name`, `ref`) | Pushes the entry to staging, tests it, waits for approval on the `live` environment, pushes it to live, tests it again. |
-| `test.yaml` | Test (`workflow_dispatch`: `env`, `kind`, `name`, `tier`) | Tests content against an environment, one job per test and tier. Preview and Deploy call it too. |
+| `test.yaml` | Test (`workflow_dispatch`: `env`, `kind`, `name`, `tier`) | Tests content against an environment, one job per test and tier. Pull request and Deploy call it too. |
 
 ```yaml
-# .github/workflows/preview.yaml in a content repository
-name: Preview
+# .github/workflows/pull-request.yaml in a content repository
+name: Pull request
 on:
   pull_request:
     types: [opened, synchronize, reopened, closed]
@@ -341,12 +341,12 @@ permissions:
   packages: write        # the previews' images
   pull-requests: write   # the comment
 concurrency:
-  group: preview-${{ github.event.pull_request.number }}
+  group: pull-request-${{ github.event.pull_request.number }}
   cancel-in-progress: true
 jobs:
   preview:
-    name: Preview
-    uses: sagikazarmark/niximiuz/.github/workflows/preview.yaml@<ref>
+    name: Pull request
+    uses: sagikazarmark/niximiuz/.github/workflows/pull-request.yaml@<ref>
     secrets:
       IXIMIUZ_SESSION_ID: ${{ secrets.IXIMIUZ_SESSION_ID }}
       IXIMIUZ_ACCESS_TOKEN: ${{ secrets.IXIMIUZ_ACCESS_TOKEN }}
@@ -354,7 +354,7 @@ jobs:
 
 Every shared workflow takes `working-directory`, the flake's directory
 in the repository, default the root. The example's callers in
-`.github/workflows/` (`example-preview.yaml`, `example-release.yaml`,
+`.github/workflows/` (`example-pull-request.yaml`, `example-release.yaml`,
 `example-deploy.yaml`, `example-test.yaml`) are the ones to copy: they
 call the shared workflows by local path and pass `working-directory:
 example`, which a repository with its flake at the root leaves out.

@@ -173,17 +173,17 @@ shares one platform account, they can all see each other's workspaces.
 
 Three GitHub workflows release the example content, and a fourth tests
 it by hand: `.github/workflows/example-*.yaml`. Each is a short caller
-of a shared workflow that does the work (`preview.yaml`, `release.yaml`,
+of a shared workflow that does the work (`pull-request.yaml`, `release.yaml`,
 `deploy.yaml`, `test.yaml` next to them, see the niximiuz README's
 [GitHub workflows](../README.md#github-workflows)). A content repository
 copies the callers (without the `example-` prefix) with two changes: it
 references the shared workflows as
 `sagikazarmark/niximiuz/.github/workflows/<name>.yaml@<ref>`, and it
 leaves out `working-directory: example`, as its flake is at the root.
-The example's names show in the Actions tab as "Example preview" and so
-on.
+The example's names show in the Actions tab as "Example pull request"
+and so on.
 
-- **Preview** (`example-preview.yaml`): on a pull
+- **Pull request** (`example-pull-request.yaml`): on a pull
   request, `niximiuz changed` lists the entries the PR changes (see below).
   Each one is pushed as a preview named
   `<name>-pr-<number>` (`niximiuz push --preview`), with a `[PR-<number>]` title.
@@ -198,7 +198,7 @@ on.
   entries the PR changed at some point but no longer does. PRs from
   forks and from Dependabot get no secrets: they build content and
   images (`niximiuz check`) and push nothing.
-  "Preview / Preview checks" sums up the matrix as a single status
+  "Pull request / Checks" sums up the matrix as a single status
   check: the one to require in branch protection.
 - **Release** (`example-release.yaml`): on a push to `main`,
   starts one "Deploy" run per changed entry. A
@@ -320,7 +320,7 @@ and prints how to test it again and stop it.
 ### In CI
 
 Every test runs in the shared `test.yaml` workflow, which Test (by
-hand), Preview and Deploy call. It lists the tests with `niximiuz tests`: one
+hand), Pull request and Deploy call. It lists the tests with `niximiuz tests`: one
 per playground, tutorial and challenge, and one per course lesson with a
 playground, named by its path, on each tier: premium, and free unless
 the repository variable `NIXIMIUZ_FREE_TIER` is `false` (for content
@@ -333,8 +333,8 @@ needs. A re-run with debug logging passes `--debug`, so a session that
 fails its test is left running to inspect. A run cancelled mid-test (or
 timed out) stops the entry's sessions with `niximiuz stop`.
 
-- **Preview**: once every preview of the PR is pushed, the changed
-  entries are tested on them. A failure fails "Preview / Preview checks".
+- **Pull request**: once every preview of the PR is pushed, the changed
+  entries are tested on them. A failure fails "Pull request / Checks".
 - **Deploy**: after each push, as jobs of their own.
   A failure on staging holds the deployment back from live.
 - **Test**, by hand, without pushing: every entry, every entry of a
