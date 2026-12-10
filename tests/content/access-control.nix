@@ -46,6 +46,7 @@ let
 
   authored = {
     title = "Load Balancing 101";
+    createdAt = "2026-01-01";
   };
 
   # The access control file a build hands to the core builder, decoded;

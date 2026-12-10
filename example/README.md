@@ -43,7 +43,7 @@ Courses follow this layout:
 
 ```
 courses/<course>/
-├── manifest.nix                   title, description
+├── manifest.nix                   title, description, createdAt
 ├── index.md                       course introduction
 ├── static/                        optional, at any level
 ├── templates/                     optional partials, also per lesson
@@ -58,6 +58,9 @@ courses/<course>/
   directory's name with and without its number prefix: `01-welcome` gets
   `name = "01-welcome"` and `slug = "welcome"`. Each needs a
   `description`, which the platform requires.
+- The course needs a `createdAt` (`"2026-12-09"`). A module or lesson
+  without its own inherits its parent's: the platform's lesson pages
+  fail to load without one.
 - A lesson's text lives in numbered pages (`01-overview.md`, ...). On
   iximiuz Labs a module's or lesson's `00-index.md` carries only its
   metadata, so `index.md` is only allowed at the course root, and modules
@@ -230,21 +233,49 @@ The workflows need, in the repository settings:
 
 ## Integration testing
 
-`just test` runs each content kind against the live platform via
-`labctl`. Publish first, authenticate (`labctl auth login ...`), then:
+`just test` runs an entry against the platform via `labctl`. Publish
+first, authenticate (`labctl auth login ...`), then:
 
 ```bash
-just test playground niximiuz-example live   # start → ssh tests.sh → destroy
-just test tutorial niximiuz-example live     # start → solver → wait on tasks
-just test challenge niximiuz-example live    # same flow as tutorial
+just test playground niximiuz-example live              # start → ssh tests.sh → destroy
+just test tutorial niximiuz-example live                # start → solver → wait on tasks
+just test challenge niximiuz-example live               # same flow as tutorial
+just test course niximiuz-modular-example live          # the same, per lesson with a playground
+just test tutorial niximiuz-example live free           # as a free tier user
 ```
 
-Playgrounds run `playgrounds/<name>/tests.sh` over SSH. Tutorials and
+Playgrounds run `playgrounds/<name>/tests.sh` over SSH, on the machine
+of the first terminal tab, as its default user. Tutorials and
 challenges run `<kind>s/<name>/solution/run.sh` against a running
 session, then `labctl playground tasks --wait --fail-fast` drains the
-`tasks = { ... }` block in the manifest. Both use the example
-playground as the session host; the tutorial/challenge manifests
-reference it by slug.
+`tasks = { ... }` block in the manifest. A course does the same for each
+lesson with a `playground` in its `manifest.nix`, with the lesson's
+`solution/run.sh`, after enrolling you in the course, as opening it on
+the website does: lessons start only for someone enrolled. For a few
+minutes after a course is created, the platform answers "not found" to
+both, so the test retries for up to 10 minutes. Without `tests.sh` or a
+solver, a test only checks
+that the session starts. The tutorial, the challenge and a lesson in
+each course run on the example playground, referenced with
+`lib.nameOf`. `solution/` directories are not published. Set
+`DEBUG=true` to leave sessions running.
+
+CI runs the tests on both tiers, one session at a time:
+
+- **Example preview**: once every preview of the PR is published, each
+  one is tested. A failure fails "Example preview checks".
+- **Example release content**: after each publish. A failure on staging
+  holds the release back from live.
+
+A course removed and created again under the same name (a reopened PR,
+a workspace published again after `just unpreview`) can't be tested for
+a while: the platform resolves the name to the removed course when
+enrolling.
+
+Tests count as part of an entry only through what it publishes: a change
+to `tests.sh` or a solver alone doesn't make the entry changed, so
+neither workflow runs it. Run `just test` against your workspace, or
+start "Example release content" by hand.
 
 ## What CI does with this
 

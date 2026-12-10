@@ -58,6 +58,7 @@ let
       manifest = {
         name = "hard-way";
         title = "K8s the Hard Way";
+        createdAt = "2026-01-01";
         public = true;
       };
       children = {

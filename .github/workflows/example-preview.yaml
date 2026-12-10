@@ -190,6 +190,61 @@ jobs:
           path: ${{ runner.temp }}/${{ env.RESULT_FILE }}
           retention-days: 7
 
+  # After every preview is up: a tutorial's tests can run on a playground
+  # preview from the same PR. One session at a time, as in the release.
+  test:
+    name: Test ${{ matrix.kind }}/${{ matrix.name }}
+    needs: [detect, preview]
+    if: needs.detect.outputs.preview == 'true' && needs.detect.outputs.matrix != '[]'
+    runs-on: ubuntu-latest
+    # A new course can take minutes before it can be enrolled in.
+    timeout-minutes: 45
+
+    strategy:
+      fail-fast: false
+      max-parallel: 1
+      matrix:
+        include: ${{ fromJSON(needs.detect.outputs.matrix) }}
+
+    env:
+      KIND: ${{ matrix.kind }}
+      NAME: ${{ matrix.name }}
+      PREVIEW_ID: pr-${{ github.event.pull_request.number }}
+      # Build the previews the preview job published, under the same names.
+      NIXIMIUZ_PREVIEW: "true"
+      NIXIMIUZ_INCLUDE: ${{ needs.detect.outputs.matrix }}
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ github.event.pull_request.head.sha }}
+          persist-credentials: false
+
+      # The devenv config lives in example/: `devenv shell` builds it on first use.
+      - name: Set up devenv
+        uses: sagikazarmark/setup-devenv@c36f9e57ca50ee1a6dad1a05a1a684e321f8096a # v0.3.0
+        with:
+          build-shell: false
+
+      # `labctl ssh` (solvers, tests.sh) needs the SSH key login
+      # generates. Not under the IXIMIUZ_* names: with them set, labctl
+      # is logged in already and login refuses.
+      - name: Log in to iximiuz Labs
+        env:
+          SESSION_ID: ${{ secrets.IXIMIUZ_SESSION_ID }}
+          ACCESS_TOKEN: ${{ secrets.IXIMIUZ_ACCESS_TOKEN }}
+        run: devenv shell labctl auth login --session-id "$SESSION_ID" --access-token "$ACCESS_TOKEN"
+
+      - name: Test (premium tier)
+        id: premium
+        run: devenv shell just test "$KIND" "$NAME" "$PREVIEW_ID" premium
+
+      - name: Test (free tier)
+        # Also after the premium tier fails, as long as it ran.
+        if: ${{ !cancelled() && (steps.premium.outcome == 'success' || steps.premium.outcome == 'failure') }}
+        run: devenv shell just test "$KIND" "$NAME" "$PREVIEW_ID" free
+
   comment:
     name: Comment
     runs-on: ubuntu-latest
@@ -312,7 +367,7 @@ jobs:
   ok:
     name: Example preview checks
     runs-on: ubuntu-latest
-    needs: [detect, build, preview]
+    needs: [detect, build, preview, test]
     if: always() && github.event.action != 'closed'
 
     defaults:
