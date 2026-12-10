@@ -190,7 +190,10 @@ on.
   Anyone with the link can open it, but it stays out of listings. Entries
   changed in the same PR refer to each other's previews (a tutorial to
   its playground's, say); references to anything else go to staging.
-  A comment on the PR links to every preview. Closing the PR removes the
+  A comment on the PR lists the changed entries as soon as they're
+  known ("Pushing"), then links to every preview once it is pushed
+  ("Ready", or "Failed"). A newer push cancels the run and writes its
+  own. Closing the PR removes the
   preview of every entry that has one (`niximiuz remove`), including
   entries the PR changed at some point but no longer does. PRs from
   forks and from Dependabot get no secrets: they build content and
