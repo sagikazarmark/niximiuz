@@ -16,7 +16,8 @@
 # KIND NAME --tier TIER`, with the title and label (as `entries` prints
 # them) to name the job. A lesson's name is its path in the course:
 # COURSE/MODULE/LESSON, or COURSE/LESSON in a simple course; its title
-# is the course's › its own.
+# is the course's › its number and own (Course › Lesson 2.1: Title, the
+# first lesson of the second module).
 # @option -o --output[=table|json] <FORMAT>  Output format
 # @option --tier[premium|free] <TIER>  Only tests as this tier
 # @option --entries <JSON>  Only these entries: [{kind, name}, ...], as `changed -o json` prints them
@@ -46,7 +47,7 @@ tests() {
   selected=$(select_entries "$kind" "$name" "${argc_entries:-}")
   titled=$(entries_titled "$env" "$(jq -c 'map(select(.kind != "training" and .kind != "vendor"))' <<<"$selected")")
 
-  local rows=() entry e_kind e_name lessons rel lesson_title
+  local rows=() entry e_kind e_name lessons rel lesson_title number
   while IFS= read -r entry; do
     [[ -n "$entry" ]] || continue
     e_kind=$(jq -r .kind <<<"$entry")
@@ -55,9 +56,9 @@ tests() {
       session_name=$e_name
       session_entry course "$e_name" "$env" </dev/null
       lessons=$(session_lessons "$path" </dev/null)
-      while IFS=$'\t' read -r rel _ lesson_title _; do
+      while IFS=$'\t' read -r rel _ lesson_title _ number _; do
         [[ -n "$rel" ]] || continue
-        rows+=("$(jq -c --arg name "$e_name/$rel" --arg lesson "$lesson_title" '.name = $name | .title += " › " + $lesson' <<<"$entry")")
+        rows+=("$(jq -c --arg name "$e_name/$rel" --arg lesson "Lesson $number: $lesson_title" '.name = $name | .title += " › " + $lesson' <<<"$entry")")
       done <<<"$lessons"
     else
       rows+=("$entry")

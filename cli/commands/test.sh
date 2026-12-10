@@ -75,7 +75,7 @@ test() {
   session_retry_not_found session_enroll
 
   local rel lesson lesson_src module
-  while IFS=$'\t' read -r rel lesson _ lesson_src module; do
+  while IFS=$'\t' read -r rel lesson _ lesson_src _ module; do
     echo "==> Lesson $rel" >&2
     # Not the loop's stdin: that holds the remaining lessons.
     test_session course "$session_name/$rel" "$env" "$tier" "$debug" "$lesson" "$module" "$lesson_src" </dev/null

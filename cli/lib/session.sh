@@ -62,14 +62,30 @@ session_target() {
   entry_check "$kind" "$session_name"
 }
 
+# session_position DIR: DIR's 1-based position among its sibling
+# directories with a 00-index.md (modules, or lessons), in name order: the
+# order the course shows them in.
+session_position() {
+  local dir=$1 index n=0
+  for index in "$(dirname "$dir")"/*/00-index.md; do
+    n=$((n + 1))
+    if [[ "$(dirname "$index")" == "$dir" ]]; then
+      echo "$n"
+      return
+    fi
+  done
+}
+
 # session_lessons [PATH]: print the course's lessons with a playground
 # (session_entry first), every one or those under PATH (session_target),
 # one per line, tab-separated: the lesson's path in the course, its name
-# and title on the platform, its source directory, and its module's name
-# on the platform (empty in a simple course, so last). Fails when PATH is no module or
+# and title on the platform, its source directory, its number in the
+# course (2.1: the first lesson of the second module; 2 in a simple
+# course), and its module's name on the platform (empty in a simple
+# course, so last). Fails when PATH is no module or
 # lesson of the course, or a lesson without a playground.
 session_lessons() {
-  local path=${1:-} index rel lesson title module lesson_src found=0
+  local path=${1:-} index rel lesson title module number lesson_src found=0
   local indexes
   indexes=$(find "$session_content" -mindepth 2 -name 00-index.md | sort) || return
 
@@ -86,14 +102,16 @@ session_lessons() {
     title=$(session_front '.title // ""' "$index")
     title=${title:-$lesson}
     module=
+    number=$(session_position "$session_content/$rel")
     if [[ "$rel" == */* ]]; then
       module=$(session_front .name "$session_content/${rel%%/*}/00-index.md")
+      number="$(session_position "$session_content/${rel%%/*}").$number"
       lesson_src="$session_src/modules/$rel"
     else
       lesson_src="$session_src/lessons/$rel"
     fi
     found=$((found + 1))
-    printf '%s\t%s\t%s\t%s\t%s\n' "$rel" "$lesson" "$title" "$lesson_src" "$module"
+    printf '%s\t%s\t%s\t%s\t%s\t%s\n' "$rel" "$lesson" "$title" "$lesson_src" "$number" "$module"
   done <<<"$indexes"
 
   if [[ -n "$path" ]] && ((found == 0)); then

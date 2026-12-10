@@ -36,7 +36,7 @@ stop() {
     course)
       local lessons lesson module
       lessons=$(session_lessons "$session_path")
-      while IFS=$'\t' read -r _ lesson _ _ module; do
+      while IFS=$'\t' read -r _ lesson _ _ _ module; do
         [[ -n "$lesson" ]] || continue
         session_stop course "" "$lesson" "$module" </dev/null
       done <<<"$lessons"
