@@ -2,10 +2,13 @@
 # standard layout, for every system:
 #
 #   packages.<system>        <kind>-<entry>-<environment> and bake-<module>
-#                            (mkPackages)
+#                            (mkPackages), and niximiuz, the command line
+#                            of the niximiuz this flake locks (for CI:
+#                            `nix build .#niximiuz`)
 #   legacyPackages.<system>  preview { id; include; } and workspace { ... }
 #                            (on-demand environments, mkEnvironmentPackages)
-#                            and fingerprints (mkFingerprints)
+#                            entries (mkEntries) and fingerprints
+#                            (mkFingerprints)
 #   checks.<system>          every package
 #   devShells.<system>       default: the tools the recipes use (tools.nix)
 #
@@ -36,9 +39,12 @@ let
     system:
     let
       pkgs = nixpkgs.legacyPackages.${system};
+      tools = pkgs.extend overlay;
       flake = import ./. { inherit pkgs; };
       content = mkContentPipeline (pipelineArgs // { inherit pkgs; });
-      packages = flake.mkPackages content;
+      packages = flake.mkPackages content // {
+        inherit (tools) niximiuz;
+      };
     in
     {
       inherit packages;
@@ -46,13 +52,14 @@ let
       legacyPackages = {
         preview = args: flake.flattenEnvironment (content.preview args);
         workspace = args: flake.flattenEnvironment (content.workspace args);
+        entries = flake.mkEntries content;
         fingerprints = flake.mkFingerprints content;
       };
 
       checks = packages;
 
       devShells.default = pkgs.mkShellNoCC {
-        packages = import ../../tools.nix { pkgs = pkgs.extend overlay; };
+        packages = import ../../tools.nix { pkgs = tools; };
       };
     };
 

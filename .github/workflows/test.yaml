@@ -1,0 +1,206 @@
+# Shared: tests content against iximiuz Labs, one job per test and tier.
+# Called by a content repository's workflows (`uses:
+# sagikazarmark/niximiuz/.github/workflows/test.yaml@<ref>`), by
+# hand through a workflow_dispatch caller, and by Pull request and Deploy.
+name: Test
+
+on:
+  workflow_call:
+    inputs:
+      working-directory:
+        description: "The directory of the content repository's flake, relative to its root (default: the root)"
+        required: false
+        type: string
+        default: .
+      env:
+        description: "Environment: staging, live, or a pull request's preview (pr-12)"
+        required: true
+        type: string
+      entries:
+        description: "The entries to test: JSON [{kind, name}, ...], as `niximiuz changed -o json` prints them; empty for kind and name"
+        required: false
+        type: string
+        default: ""
+      kind:
+        description: "Content kind, or all"
+        required: false
+        type: string
+        default: all
+      name:
+        description: "Content name, or a path into a course (course/module/lesson); empty for every entry of the kind"
+        required: false
+        type: string
+        default: ""
+      tier:
+        description: "The tier to test as: premium, free or both"
+        required: false
+        type: string
+        default: both
+      preview:
+        description: "Whether env is a preview, not a workspace (pr-<n> always is)"
+        required: false
+        type: boolean
+        default: false
+      ref:
+        description: "The commit to test (default: the one the run is for)"
+        required: false
+        type: string
+        default: ""
+    secrets:
+      IXIMIUZ_SESSION_ID:
+        required: true
+      IXIMIUZ_ACCESS_TOKEN:
+        required: true
+
+permissions:
+  contents: read
+
+# GitHub's bash with pipefail, which a step without `shell` lacks. Jobs
+# run in the flake's directory: workflow-level defaults can't read
+# inputs.
+defaults:
+  run:
+    shell: bash
+
+env:
+  NIXIMIUZ_ENV: ${{ inputs.env }}
+  # A preview builds under the preview's names; a run by hand on pr-<n>
+  # tests that pull request's preview.
+  NIXIMIUZ_PREVIEW: ${{ (inputs.preview || startsWith(inputs.env, 'pr-')) && 'true' || '' }}
+  NIXIMIUZ_INCLUDE: ${{ inputs.preview && inputs.entries || '' }}
+  # A repository without free tier content sets the repository variable
+  # NIXIMIUZ_FREE_TIER to false: then only premium is tested.
+  NIXIMIUZ_FREE_TIER: ${{ vars.NIXIMIUZ_FREE_TIER }}
+
+jobs:
+  tests:
+    name: List tests
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: ${{ inputs.working-directory }}
+
+    outputs:
+      matrix: ${{ steps.tests.outputs.matrix }}
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ inputs.ref || github.sha }}
+          persist-credentials: false
+
+      - name: Install Nix
+        uses: cachix/install-nix-action@13d8dd58da0234aa297dedd986986ccb8e7f3e24 # v31.11.1
+
+      # The command line of the niximiuz the flake locks, so it matches the
+      # library that builds the content. It brings labctl, jq and yq.
+      - name: Install niximiuz
+        run: |
+          nix build --no-write-lock-file --out-link "$RUNNER_TEMP/niximiuz" .#niximiuz
+          echo "$RUNNER_TEMP/niximiuz/bin" >> "$GITHUB_PATH"
+
+      - name: List tests
+        id: tests
+        env:
+          ENTRIES: ${{ inputs.entries }}
+          KIND: ${{ inputs.kind }}
+          NAME: ${{ inputs.name }}
+          TIER: ${{ inputs.tier }}
+        run: |
+          if [[ ! "$NIXIMIUZ_ENV" =~ ^(live|staging|pr-[0-9]+)$ ]]; then
+            echo "::error::Test staging, live or a pull request's preview (pr-<number>), not $NIXIMIUZ_ENV"
+            exit 1
+          fi
+          if [[ ! "$TIER" =~ ^(both|premium|free)$ ]]; then
+            echo "::error::Test the premium or free tier, or both, not $TIER"
+            exit 1
+          fi
+          if [[ "$KIND" == all && -n "$NAME" ]]; then
+            echo "::error::Pick a kind to test a single entry"
+            exit 1
+          fi
+
+          args=(-o json)
+          [[ "$TIER" == both ]] || args+=(--tier "$TIER")
+          if [[ -n "$ENTRIES" ]]; then
+            args+=(--entries "$ENTRIES")
+          elif [[ "$KIND" != all ]]; then
+            args+=("$KIND" ${NAME:+"$NAME"})
+          fi
+
+          matrix=$(niximiuz tests "${args[@]}")
+          echo "Tests: $matrix"
+          echo "matrix=$matrix" >> "$GITHUB_OUTPUT"
+
+  test:
+    name: "${{ matrix.label }}: ${{ matrix.title }} (${{ matrix.tier }})"
+    needs: tests
+    if: needs.tests.outputs.matrix != '[]'
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: ${{ inputs.working-directory }}
+    # A new course can take minutes before it can be enrolled in.
+    timeout-minutes: 45
+
+    # One session per tutorial, challenge or lesson per user: two runs
+    # testing the same one on the same environment would stop each
+    # other's, whichever workflow started them. Tests of anything else
+    # run alongside. A run waiting here is cancelled by a newer one for
+    # the same test.
+    concurrency:
+      group: test-${{ inputs.env }}-${{ matrix.kind }}-${{ matrix.name }}
+      cancel-in-progress: false
+
+    strategy:
+      fail-fast: false
+      # One session at a time: they share an account.
+      max-parallel: 1
+      # A row per test and tier, a test's tiers one after the other.
+      matrix:
+        include: ${{ fromJSON(needs.tests.outputs.matrix) }}
+
+    env:
+      KIND: ${{ matrix.kind }}
+      NAME: ${{ matrix.name }}
+      TIER: ${{ matrix.tier }}
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ inputs.ref || github.sha }}
+          persist-credentials: false
+
+      - name: Install Nix
+        uses: cachix/install-nix-action@13d8dd58da0234aa297dedd986986ccb8e7f3e24 # v31.11.1
+
+      # The command line of the niximiuz the flake locks, so it matches the
+      # library that builds the content. It brings labctl, jq and yq.
+      - name: Install niximiuz
+        run: |
+          nix build --no-write-lock-file --out-link "$RUNNER_TEMP/niximiuz" .#niximiuz
+          echo "$RUNNER_TEMP/niximiuz/bin" >> "$GITHUB_PATH"
+
+      # `labctl ssh` (solvers, tests.sh) needs the SSH key login
+      # generates: the credentials go to this step only.
+      - name: Log in to iximiuz Labs
+        env:
+          IXIMIUZ_SESSION_ID: ${{ secrets.IXIMIUZ_SESSION_ID }}
+          IXIMIUZ_ACCESS_TOKEN: ${{ secrets.IXIMIUZ_ACCESS_TOKEN }}
+        run: niximiuz lab login
+
+      # A re-run with debug logging (RUNNER_DEBUG=1) leaves a session that
+      # fails its test running, to inspect.
+      - name: Test
+        run: |
+          # The job is named by title: what to run to test it locally.
+          echo "==> niximiuz test $KIND $NAME --env $NIXIMIUZ_ENV${NIXIMIUZ_PREVIEW:+ --preview} --tier $TIER"
+          niximiuz test "$KIND" "$NAME" --tier "$TIER" ${RUNNER_DEBUG:+--debug}
+
+      # A cancelled run, or one that timed out, can end a test before it
+      # stops its session.
+      - name: Stop sessions
+        if: cancelled()
+        run: niximiuz stop "$KIND" "$NAME"

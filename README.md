@@ -54,18 +54,31 @@ playground):
 That gives, for every system:
 
 - `packages.<system>.<kind>-<entry>-<environment>` and `bake-<module>`
-  ([`mkPackages`](#flake-outputs)).
+  ([`mkPackages`](#flake-outputs)). Each entry's derivation has
+  `contentName` and `contentTitle`, its name and title on the platform
+  in that environment (`[STAGING] Foo`), and a playground's has
+  `manifest`, what its manifest.yaml holds: `nix eval` reads them
+  without building.
+- `packages.<system>.niximiuz`: the [command line](#command-line) of
+  the niximiuz the flake locks, so it always matches the library that
+  builds the content. CI needs only Nix: `nix build .#niximiuz`.
 - `legacyPackages.<system>.preview { id; include; }` and `.workspace { ... }`:
   the on-demand environments, `<kind>-<entry>` derivations (see
   [Environments](#environments)).
-- `legacyPackages.<system>.fingerprints`: a JSON map of every entry to a
-  hash of what it publishes. Compare two revisions' to find the entries
-  to preview or release.
+- `legacyPackages.<system>.entries`: every entry, as a list of
+  `{ kind; name; }`, evaluated without building anything. The command
+  line lists entries from it.
+- `legacyPackages.<system>.fingerprints`: a JSON map of every entry to
+  two hashes: `content`, of what it pushes, and `source`, of its source
+  directory (solvers and tests included). Compare two revisions' to find
+  the entries to preview (either changed) or release (content changed).
+  Each entry's derivation carries its source directory as
+  `contentSource`.
 - `checks.<system>`: every package, so `nix flake check` builds every entry.
-- `devShells.<system>.default`: the tools publishing takes (labctl, just,
-  jq, yq). labctl is its release binary, `labctl-bin` from
+- `devShells.<system>.default`: the tools pushing takes (the niximiuz
+  command line, labctl, just, jq, yq). labctl is its release binary, `labctl-bin` from
   [labx](https://github.com/sagikazarmark/labx), so the shell downloads it
-  rather than building it. docker (with buildx) and git come from the host.
+  rather than building it. docker (with buildx), git and nix come from the host.
 
 For a complete runnable repository, see `./example`.
 
@@ -82,7 +95,7 @@ inputs:
     inputs:
       nixpkgs:
         follows: nixpkgs
-    # niximiuz's overlay provides labctl-bin, the module's default labctl.
+    # niximiuz's overlay provides niximiuz and labctl-bin, the module's default labctl.
     overlays:
       - default
 imports:
@@ -94,7 +107,7 @@ imports:
 { pkgs, ... }:
 {
   niximiuz.enable = true;
-  # Optional: publish with another labctl, such as one built from source.
+  # Optional: push with another labctl, such as one built from source.
   # niximiuz.labctl.package = pkgs.labctl;
 }
 ```
@@ -157,13 +170,209 @@ scheme, call `mkContentPipeline` and the projections directly:
         preview = args: niximiuz.mkEnvironmentPackages { inherit pkgs; content = content.preview args; };
         workspace = args: niximiuz.mkEnvironmentPackages { inherit pkgs; content = content.workspace args; };
 
-        # JSON map of every entry to a hash of what it publishes: compare
-        # two revisions' to find the entries to preview or release.
+        # Every entry, as [{ kind; name; }]: what the command line lists.
+        entries = niximiuz.mkEntries { inherit pkgs content; };
+
+        # JSON map of every entry to hashes of what it pushes and of its
+        # source: compare two revisions' to find the entries to preview
+        # or release.
         fingerprints = niximiuz.mkFingerprints { inherit pkgs content; };
       };
     };
 }
 ```
+
+## Command line
+
+`niximiuz` works with a content repository whose flake comes from
+`mkFlake`, or has the same outputs. The
+dev shells have it; elsewhere, `nix run github:sagikazarmark/niximiuz --`.
+It runs against the flake in the current directory, or in the one `-C`
+names.
+
+```bash
+niximiuz --help
+niximiuz changed main HEAD              # KIND / NAME table
+niximiuz changed -o json main HEAD      # [{"kind":"tutorial","name":"foo"}, ...]
+niximiuz -C example changed "" HEAD     # every entry
+niximiuz check tutorial foo             # build it and its images, push nothing
+export NIXIMIUZ_ENV=mark                # or --env mark on each command
+niximiuz push tutorial foo --create     # push it to workspace mark, creating it the first time
+niximiuz show tutorial foo              # its name, title and page URL there: JSON
+niximiuz test tutorial foo              # start a session, run its solver, stop it
+niximiuz start tutorial foo             # start a session, print its play ID
+niximiuz test tutorial foo --play ID    # test that session, leave it running
+niximiuz stop tutorial foo              # stop your session
+niximiuz remove tutorial foo            # remove it from the workspace
+niximiuz push tutorial foo --env pr-6 --preview --create   # a preview
+niximiuz test course foo/basics/intro --env staging   # only that lesson (foo/basics: that module's lessons)
+niximiuz entries                        # every entry, with its title on staging
+niximiuz tests -o json course           # one row per course lesson with a playground: a CI matrix
+niximiuz lab ensure tutorial foo-bar    # create tutorial foo-bar on iximiuz Labs, unless it exists
+niximiuz lab remove tutorial foo-bar    # remove it, if it exists
+```
+
+`niximiuz changed [BASE] [HEAD]` prints the entries that changed
+between the merge base of the two revisions and `HEAD`, by comparing
+their fingerprints, and how: `content` (what it pushes) and `source`
+(any file in its directory, solvers and tests included). `--content`
+lists only content changes: what to deploy. An empty base, or one whose
+fingerprints don't build, means every entry, both ways; a revision from
+before the source fingerprint counts every source as changed. Only
+committed changes count. It prints a table, or with `-o json` a JSON
+array of `{kind, name, content, source}` (`[]` when nothing changed) for
+scripts and CI.
+
+Commands that work with an entry take its environment as `-e, --env`,
+else `$NIXIMIUZ_ENV`: `push` and `remove` need one, the others
+default to staging. An environment other than live and staging is a
+workspace, or a preview with `--preview` (or `NIXIMIUZ_PREVIEW=true`),
+holding the entries `$NIXIMIUZ_INCLUDE` lists (default: this one).
+They read the entry from the flake without building it where they can:
+its `contentName` and `contentTitle` and, for a playground, its
+`manifest`.
+
+`niximiuz check KIND NAME` builds an entry and its images (`docker
+buildx bake`), and pushes nothing: CI checks pull requests from forks
+with it. `niximiuz push KIND NAME` builds it, builds and pushes its
+images, and pushes its content to the platform, and its access control
+if the environment sets any (`.access-control.json`). The entry must
+exist there: `--create` creates it first when it doesn't (empty, or a
+playground from its manifest and `base`, with `niximiuz lab ensure`),
+so a typo doesn't. Live and staging need `CI=true`. It prints the
+entry's page URL, or with `-o json` what `show` prints; progress goes to
+stderr. On GitHub Actions, images use the Actions cache, one scope per
+image: the workflow exposes the cache's URL and token
+(`crazy-max/ghaction-github-runtime`). `niximiuz show KIND NAME` prints
+the entry as JSON: `kind`, `name`, `env`, `contentName`, `title` and
+`url`, its page on the platform (`null` when it isn't there).
+
+`niximiuz remove KIND NAME` removes an entry from a workspace or a
+preview, if it is there, with `niximiuz lab remove`. It refuses live and
+staging, CI or not.
+
+In `test`, `start`, `stop` and `tests`, `NAME` can be a path into a
+course: `COURSE/MODULE` for a module's lessons, `COURSE/MODULE/LESSON`
+for one (`COURSE/LESSON` in a simple course, which has no modules). The
+parts are directory names, as in the source tree. `start` and `test
+--play` take a path to one lesson. Commands about whole entries
+(`check`, `push`, `show`, `remove`) take a plain name.
+
+`niximiuz test KIND NAME` starts a session of what the environment has on
+the platform, tests it and stops it: a playground with `tests/run.sh` or
+`tests.sh`, a tutorial or a challenge with its solver
+(`solution/run.sh`) and its tasks, a course the same way per lesson
+with a playground. `--tier free` starts it as a free tier user, unless
+`NIXIMIUZ_FREE_TIER=false` says the content has no free tier. `--debug`
+leaves a session that fails its test running to inspect. `--play ID`
+tests a running session instead, without starting or stopping it:
+`niximiuz start KIND NAME` starts one and prints its play ID,
+`niximiuz stop KIND NAME` stops your sessions of the entry. All three
+need labctl
+logged in with `labctl auth login` (or `niximiuz lab login`), which
+generates the SSH key tests use.
+
+`niximiuz entries [KIND]` lists the flake's entries (from
+`legacyPackages.entries`), or those `--entries` names, with each one's
+title as the environment shows it (`[PR-6] Foo`) and its kind as a label
+(`Tutorial`): evaluated, nothing built. Use it to go through every
+entry (`changed "" HEAD` lists the same but builds them all), or with
+`-o json` to name CI jobs by title.
+
+`niximiuz tests [KIND [NAME]]` lists what `test` runs, one test
+(one session on the platform) per row: a playground, tutorial or
+challenge, or a course lesson with a playground (building the course to
+read its lessons), on each tier: premium, then free unless
+`NIXIMIUZ_FREE_TIER=false`, or the one `--tier` picks. Vendors and
+trainings have none. It covers every entry, those of `KIND`, one entry,
+the lessons under a course path, or the entries `--entries` names (as
+`changed -o json` prints them). With `-o json` it is a CI matrix of
+`{kind, name, title, label, tier}`: each row is one `niximiuz test KIND
+NAME --tier TIER`, a lesson named by its path, and `title` (as the environment
+shows it, `[PR-6] Course › Lesson` for a lesson) and `label` (the kind,
+capitalized) name its job.
+
+`niximiuz lab ...` commands work with iximiuz Labs directly, by the names
+content has there, without the flake (`-C` doesn't apply).
+`niximiuz lab ensure KIND NAME` creates content unless it exists: empty,
+or a playground from `--base` and `--file` (a manifest, `-` for stdin).
+`niximiuz lab remove KIND NAME` removes any content by name, live
+included; removing content that doesn't exist succeeds, as labctl's
+remove does. Both need labctl logged in (labctl otherwise goes on
+anonymously, and private content looks missing). `lab ensure` stops on
+any error looking the content up but "not found". `niximiuz lab login`
+logs labctl in with `$IXIMIUZ_SESSION_ID` and `$IXIMIUZ_ACCESS_TOKEN`,
+as CI does: labctl reads those itself, but then has no SSH key for
+`labctl ssh` and refuses to log in.
+
+The command line brings the tools it runs, also to the scripts it runs
+(solvers, tests): labctl (its release binary), jq and yq. nix and git
+come from the host.
+
+The commands are declared in [argc](https://github.com/sigoden/argc)
+comments, one file per command in `cli/commands/` (a group's commands in
+`cli/commands/<group>/`), with shared helpers in `cli/lib/` and the
+global options in `cli/main.sh`. The build
+concatenates them and turns the result into a standalone script.
+
+## GitHub workflows
+
+Four shared workflows run a content repository's CI with the command
+line, given only Nix: each job builds the flake's `niximiuz`, the
+version its `flake.lock` holds. They live in this repository's
+`.github/workflows/`, where GitHub requires them, and a content
+repository calls each from a short workflow of its own:
+
+| Shared workflow | Caller (trigger) | What it does |
+| --- | --- | --- |
+| `pull-request.yaml` | Pull request (`pull_request`: opened, synchronize, reopened, closed) | Pushes each changed entry as a preview (`pr-<number>`), tests them, comments the links; removes the previews on close. A fork's PR only builds. |
+| `release.yaml` | Release (`push` to the default branch) | Starts one Deploy run per changed entry. |
+| `deploy.yaml` | Deploy (`workflow_dispatch`: `kind`, `name`, `ref`) | Pushes the entry to staging, tests it, waits for approval on the `live` environment, pushes it to live, tests it again. |
+| `test.yaml` | Test (`workflow_dispatch`: `env`, `kind`, `name`, `tier`) | Tests content against an environment, one job per test and tier. Pull request and Deploy call it too. |
+
+```yaml
+# .github/workflows/pull-request.yaml in a content repository
+name: Pull request
+on:
+  pull_request:
+    types: [opened, synchronize, reopened, closed]
+permissions:
+  contents: read
+  packages: write        # the previews' images
+  pull-requests: write   # the comment
+concurrency:
+  group: pull-request-${{ github.event.pull_request.number }}
+  cancel-in-progress: true
+jobs:
+  preview:
+    name: Pull request
+    uses: sagikazarmark/niximiuz/.github/workflows/pull-request.yaml@<ref>
+    secrets:
+      IXIMIUZ_SESSION_ID: ${{ secrets.IXIMIUZ_SESSION_ID }}
+      IXIMIUZ_ACCESS_TOKEN: ${{ secrets.IXIMIUZ_ACCESS_TOKEN }}
+```
+
+Every shared workflow takes `working-directory`, the flake's directory
+in the repository, default the root. The example's callers in
+`.github/workflows/` (`example-pull-request.yaml`, `example-release.yaml`,
+`example-deploy.yaml`, `example-test.yaml`) are the ones to copy: they
+call the shared workflows by local path and pass `working-directory:
+example`, which a repository with its flake at the root leaves out.
+What stays with the caller:
+
+- **Triggers, permissions and concurrency.** A called workflow gets at
+  most what its caller grants, and GitHub ignores its `run-name`.
+- **Secrets** `IXIMIUZ_SESSION_ID` and `IXIMIUZ_ACCESS_TOKEN`, and the
+  repository variable `NIXIMIUZ_FREE_TIER` (`false`: no free tier tests).
+- **Environments** `preview`, `staging` and `live`, with required
+  reviewers on `live` and both `staging` and `live` limited to the
+  default branch.
+- **Deploy's inputs:** Release starts the repository's `deploy.yaml`
+  (its `deploy-workflow` input; the example's is `example-deploy.yaml`)
+  with `kind`, `name` and `ref`.
+
+Pin `<ref>` to the niximiuz version `flake.lock` holds: the workflows
+run that version's command line.
 
 ## Flake outputs
 
@@ -172,13 +381,15 @@ scheme, call `mkContentPipeline` and the projections directly:
 | `lib.core` | `{ pkgs }: → core // { content = ... }` | Core primitives + content layer as `.content`. |
 | `lib.content` | `{ pkgs }: → content` | Content layer on its own (no core attached). |
 | `lib.loaders` | `{ bake, content }` | Directory-walk helpers. No `pkgs` at this layer. |
-| `lib.flake` | `{ pkgs }: → { flatten, flattenEnvironment, wrapPaths, mkPackages, mkFingerprints }` | Flake-output shaping. Flatten nested content into `packages.<system>.*`. |
+| `lib.flake` | `{ pkgs }: → { flatten, flattenEnvironment, wrapPaths, mkPackages, mkEntries, mkFingerprints }` | Flake-output shaping. Flatten nested content into `packages.<system>.*`. |
 | `mkFlake` | `{ nixpkgs, systems ? <4 systems>, ... }: → { packages, legacyPackages, checks, devShells }` | A content repository's whole flake; the rest of the arguments go to `mkContentPipeline` (without `pkgs`). See [Usage](#usage). |
 | `mkContentPipeline` | `{ pkgs, bake, root, registry, ... }: → { bakeScope, bakeFiles, environments, forEnvironment, preview, playgrounds, tutorials, challenges, trainings, courses, vendors }` | Top-level entrypoint. |
 | `mkPackages` | `{ pkgs, content }: → { "<kind>-<entry>-<environment>" = drv; "bake-<module>" = drv; ... }` | Shorthand for `lib.flake.mkPackages`. |
 | `mkEnvironmentPackages` | `{ pkgs, content }: → { "<kind>-<entry>" = drv; ... }` | The same for one environment's content, such as `content.preview { ... }`. |
-| `mkFingerprints` | `{ pkgs, content }: → drv` | Builds a JSON object mapping `"<kind>/<entry>"` to a SHA-256 of what the entry publishes in every named environment. Two revisions' differ exactly for the entries whose output changed. |
-| `overlays.default` | [labx](https://github.com/sagikazarmark/labx)'s overlay: `pkgs.labctl-bin` (labctl's release binary), `pkgs.labctl` (built from source) and `pkgs.labx` | For publishing; building content needs no extra tools. |
+| `mkEntries` | `{ pkgs, content }: → [{ kind, name }]` | Every entry of a content pipeline, kind singular, by kind then name. Evaluates only. |
+| `mkFingerprints` | `{ pkgs, content }: → drv` | Builds a JSON object mapping `"<kind>/<entry>"` to `{ content; source; }`: SHA-256s of what the entry pushes in every named environment, and of its source directory. Two revisions' `content` differ exactly for the entries whose output changed, `source` for those with any file changed. |
+| `overlays.default` | `pkgs.niximiuz` (the [command line](#command-line)), plus [labx](https://github.com/sagikazarmark/labx)'s overlay: `pkgs.labctl-bin` (labctl's release binary), `pkgs.labctl` (built from source) and `pkgs.labx` | For pushing; building content needs no extra tools. |
+| `packages.<system>.niximiuz` (`default`) | The [command line](#command-line) | `nix run github:sagikazarmark/niximiuz -- --help` |
 
 ## Pick the right layer
 
@@ -266,15 +477,15 @@ same.
   ignore it). Without any, the copy keeps what it has on the platform
   (owner-only for new content). Playgrounds carry it in their manifest
   (under `playground`). Every other kind carries it as
-  `$out/.access-control.json`, for publishing to set through the
-  platform's API (the example's `just publish` does): `canPreview`
+  `$out/.access-control.json`, for pushing to set through the
+  platform's API (`niximiuz push` does): `canPreview`
   defaults to `canRead`, a challenge's `canReadSolution` to the owner
   alone, and vendors drop `canStart`.
 - **References** to other entries go through `lib.nameOf kind entry` in
   manifests and `{% nameOf "kind" "entry" %}` in pages, which give the
   other entry's name in the same environment:
   `lib.nameOf "playground" "foo"` is `foo-staging` on staging. A preview or
-  workspace publishes only the entries it `include`s; references to
+  workspace holds only the entries it `include`s; references to
   anything else resolve to `fallbackEnvironment` (staging).
 - **Collisions** fail evaluation: two entries of a kind with the same
   name, or an entry whose staging name is another entry's name

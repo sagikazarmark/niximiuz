@@ -66,6 +66,21 @@ let
   label =
     kind: "content.mk${lib.toUpper (builtins.substring 0 1 kind)}${builtins.substring 1 (-1) kind}";
 
+  # withContent: the content's name and title on the platform, as the
+  # environment derives them from the resolved manifest, as the
+  # derivation's `contentName` (the slug) and `contentTitle` (the name
+  # when the manifest has no title), and its source directory as
+  # `contentSource` (null without one), to read without building.
+  # Attributes only: the output stays the same.
+  withContent =
+    resolved: source: drv:
+    drv
+    // {
+      contentName = resolved.name;
+      contentTitle = resolved.title or resolved.name;
+      contentSource = source;
+    };
+
   # contentNameFile: the `.content-name` root file carrying the slug, which
   # stays out of the manifest header.
   contentNameFile = name: {
@@ -208,32 +223,34 @@ let
         };
       };
     in
-    coreBuilder (
-      applyRootFiles "${label kind}.rootFiles" (
-        if source == null then
-          restArgs
-          // {
-            inherit name;
-            manifest = resolved;
-          }
-        else
-          # Orchestrating mode: hand off to the kind's builderArgs, then merge
-          # any caller-provided root sidecars.
-          applyRootFiles "${label kind}.rootFiles" (builderArgs {
-            inherit
-              name
-              env
-              source
-              templateDirs
-              templateFunctions
-              data
-              resolved
-              pages
-              args
-              ;
-            staticDir = (core.discoverAssets source).static;
-          }) rootFiles
-      ) accessControlRootFiles
+    withContent resolved source (
+      coreBuilder (
+        applyRootFiles "${label kind}.rootFiles" (
+          if source == null then
+            restArgs
+            // {
+              inherit name;
+              manifest = resolved;
+            }
+          else
+            # Orchestrating mode: hand off to the kind's builderArgs, then merge
+            # any caller-provided root sidecars.
+            applyRootFiles "${label kind}.rootFiles" (builderArgs {
+              inherit
+                name
+                env
+                source
+                templateDirs
+                templateFunctions
+                data
+                resolved
+                pages
+                args
+                ;
+              staticDir = (core.discoverAssets source).static;
+            }) rootFiles
+        ) accessControlRootFiles
+      )
     );
 in
 {
@@ -245,5 +262,6 @@ in
     mkBuilder
     resolve
     templateManifest
+    withContent
     ;
 }

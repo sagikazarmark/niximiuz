@@ -1,0 +1,115 @@
+# Shared: releases what a push to the default branch changes. Starts one
+# run of the content repository's Deploy workflow per changed entry, so
+# each one gets its own approval for live and its own concurrency group.
+# Called by a content repository's Release workflow, on every push to
+# the default branch (a change outside the content, such as shared
+# files, the framework or a flake input, can change what an entry
+# builds, and `niximiuz changed` tells): `uses:
+# sagikazarmark/niximiuz/.github/workflows/release.yaml@<ref>`.
+# The caller grants contents: read and actions: write.
+name: Release
+
+on:
+  workflow_call:
+    inputs:
+      working-directory:
+        description: "The directory of the content repository's flake, relative to its root (default: the root)"
+        required: false
+        type: string
+        default: .
+      deploy-workflow:
+        description: "The content repository's Deploy workflow (its file name): started per entry with kind, name and ref"
+        required: false
+        type: string
+        default: deploy.yaml
+
+permissions:
+  contents: read
+
+# GitHub's bash with pipefail, which a step without `shell` lacks. Jobs
+# run in the flake's directory: workflow-level defaults can't read
+# inputs.
+defaults:
+  run:
+    shell: bash
+
+jobs:
+  detect:
+    name: Detect changes
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: ${{ inputs.working-directory }}
+
+    outputs:
+      matrix: ${{ steps.changed.outputs.matrix }}
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+
+      - name: Install Nix
+        uses: cachix/install-nix-action@13d8dd58da0234aa297dedd986986ccb8e7f3e24 # v31.11.1
+
+      # The command line of the niximiuz the flake locks, so it matches the
+      # library that builds the content. It brings labctl, jq and yq.
+      - name: Install niximiuz
+        run: |
+          nix build --no-write-lock-file --out-link "$RUNNER_TEMP/niximiuz" .#niximiuz
+          echo "$RUNNER_TEMP/niximiuz/bin" >> "$GITHUB_PATH"
+
+      - name: Detect changed content
+        id: changed
+        env:
+          BEFORE: ${{ github.event.before }}
+        # The first push to the branch (BEFORE is all zeros) or a force push
+        # (BEFORE is gone) has no merge base: `niximiuz changed` releases everything.
+        # --content: an entry deploys when what it pushes changed, not for
+        # its solver or tests alone, which its pull request's preview tested.
+        run: |
+          matrix=$(niximiuz changed -o json --content "$BEFORE" "$GITHUB_SHA")
+          echo "Changed content: $matrix"
+          if ! jq -e 'type == "array"' <<<"$matrix" > /dev/null; then
+            echo "::error::Change detection did not return a JSON array"
+            exit 1
+          fi
+          echo "matrix=$matrix" >> "$GITHUB_OUTPUT"
+
+  dispatch:
+    name: Start deployments
+    needs: detect
+    if: needs.detect.outputs.matrix != '[]'
+    runs-on: ubuntu-latest
+
+    permissions:
+      actions: write
+
+    steps:
+      - name: Start a deployment per entry
+        working-directory: .
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+          MATRIX: ${{ needs.detect.outputs.matrix }}
+          DEPLOY_WORKFLOW: ${{ inputs.deploy-workflow }}
+        run: |
+          {
+            echo "### Releases"
+            echo
+            echo "Commit \`${GITHUB_SHA:0:7}\`. Approve each one for live in its [Deploy run]($GITHUB_SERVER_URL/$REPO/actions/workflows/$DEPLOY_WORKFLOW)."
+            echo
+          } >> "$GITHUB_STEP_SUMMARY"
+
+          jq -c '.[]' <<<"$MATRIX" | while read -r entry; do
+            kind=$(jq -r .kind <<<"$entry")
+            name=$(jq -r .name <<<"$entry")
+
+            echo "Deploying $kind/$name"
+            gh workflow run "$DEPLOY_WORKFLOW" --repo "$REPO" --ref "$GITHUB_REF_NAME" \
+              -f kind="$kind" -f name="$name" -f ref="$GITHUB_SHA"
+
+            echo "- \`$kind/$name\`" >> "$GITHUB_STEP_SUMMARY"
+          done

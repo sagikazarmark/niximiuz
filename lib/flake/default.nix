@@ -66,13 +66,32 @@ let
     ) { } contentKinds
     // wrapPaths (prefixed "bake" (content.bakeFiles or { }));
 
+  # mkEntries: every entry, as a list of `{ kind; name; }` (kind
+  # singular), by kind then name. Evaluates only: nothing is built.
+  # `niximiuz entries` and `niximiuz tests` list entries from it.
+  mkEntries =
+    content:
+    builtins.concatMap (
+      kind:
+      map (name: {
+        kind = lib.removeSuffix "s" kind;
+        inherit name;
+      }) (builtins.attrNames (content.${kind} or { }))
+    ) contentKinds;
+
   # mkFingerprints: a derivation whose output is a JSON object mapping
-  # every entry (`"<kind>/<entry>"`, kind singular) to a SHA-256 of what
-  # it builds in every named environment: the files it would publish,
-  # its bake file included. Two revisions' fingerprints differ for an
-  # entry exactly when publishing it would change something, whatever
-  # caused it: its own files, shared files, an entry it refers to, the
-  # framework or a flake input. Building it builds every entry.
+  # every entry (`"<kind>/<entry>"`, kind singular) to two SHA-256s:
+  #
+  #   content  what it builds in every named environment: the files it
+  #            would push, its bake file included. Two revisions'
+  #            differ exactly when pushing it would change something,
+  #            whatever caused it: its own files, shared files, an entry
+  #            it refers to, the framework or a flake input.
+  #   source   its source directory (`contentSource`): differs when any
+  #            file of it does, those it doesn't push included, such as
+  #            its solver and tests. Empty without one.
+  #
+  # Building it builds every entry.
   mkFingerprints =
     content:
     let
@@ -84,19 +103,22 @@ let
         }) (content.${kind} or { })
       ) contentKinds;
 
-      # One `<key>\t<sha256>` line per entry. An entry's hash covers each
-      # environment's name and output, in name order.
+      # One `<key>\t<content sha256>\t<source sha256>` line per entry. The
+      # content hash covers each environment's name and output, in name
+      # order; the source hash, the source directory every environment
+      # shares.
       entryLine =
         { key, byEnvironment }:
         let
           parts = lib.mapAttrsToList (
             environment: drv: ''printf '%s %s\n' ${lib.escapeShellArg environment} "$(hash_path ${drv})"''
           ) byEnvironment;
+          source = (lib.head (lib.attrValues byEnvironment)).contentSource or null;
         in
         ''
-          printf '%s\t%s\n' ${lib.escapeShellArg key} "$({
+          printf '%s\t%s\t%s\n' ${lib.escapeShellArg key} "$({
             ${lib.concatStringsSep "\n  " parts}
-          } | sha256sum | cut -d' ' -f1)"
+          } | sha256sum | cut -d' ' -f1)" "${if source == null then "" else "$(hash_path ${source})"}"
         '';
     in
     pkgs.runCommand "niximiuz-fingerprints" { nativeBuildInputs = [ pkgs.jq ]; } ''
@@ -113,7 +135,7 @@ let
 
       {
         ${lib.concatMapStrings entryLine entries}
-      } | jq -Rn '[inputs | split("\t") | {key: .[0], value: .[1]}] | from_entries' > $out
+      } | jq -Rn '[inputs | split("\t") | {key: .[0], value: {content: .[1], source: .[2]}}] | from_entries' > $out
     '';
 in
 {
@@ -122,6 +144,7 @@ in
     flattenEnvironment
     wrapPaths
     mkPackages
+    mkEntries
     mkFingerprints
     ;
 }

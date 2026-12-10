@@ -1,0 +1,30 @@
+name: Example pull request
+
+# A pull request's CI: previews and tests its changed content. The shared
+# pull-request.yaml workflow does the work.
+on:
+  pull_request:
+    types: [opened, synchronize, reopened, closed]
+
+permissions:
+  contents: read
+  # Images of the previews, on ghcr.io.
+  packages: write
+  # The comment with the preview links.
+  pull-requests: write
+
+concurrency:
+  group: pull-request-${{ github.event.pull_request.number }}
+  cancel-in-progress: true
+
+jobs:
+  pull-request:
+    name: Pull request
+    # In a content repository: sagikazarmark/niximiuz/.github/workflows/pull-request.yaml@<ref>
+    uses: ./.github/workflows/pull-request.yaml
+    with:
+      # The example's flake. A content repository with its flake at the root leaves it out.
+      working-directory: example
+    secrets:
+      IXIMIUZ_SESSION_ID: ${{ secrets.IXIMIUZ_SESSION_ID }}
+      IXIMIUZ_ACCESS_TOKEN: ${{ secrets.IXIMIUZ_ACCESS_TOKEN }}

@@ -19,6 +19,10 @@
   #   $out/content/<file>: from `contentFiles`
   #   $out/<file>: from `rootFiles`
   #
+  # The derivation's `manifest` is the manifest manifest.yaml holds (but
+  # for build-time markers, see utils.buildTime), to read without
+  # building: creating the playground on the platform needs it.
+  #
   # File-spec params (`static`, `contentFiles`, `rootFiles`) all accept the
   # same shapes:
   #   null: nothing
@@ -72,7 +76,7 @@
       contentFileCmds = makeFilesCmds checkedContentFiles "$out/content";
       rootFileCmds = makeFilesCmds checkedRootFiles "$out";
     in
-    pkgs.runCommand name { } ''
+    pkgs.runCommand name { passthru.manifest = fullManifest; } ''
       mkdir -p $out/content
       cp ${manifestFile} $out/content/manifest.yaml
       ${staticCmd}

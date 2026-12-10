@@ -1,0 +1,173 @@
+# Shared: deploys one entry. Pushes it to staging and tests it there,
+# then, once approved (required reviewers on the live environment),
+# pushes it to live and tests it again. Called by a content repository's
+# Deploy workflow, which Release starts once per changed entry (or you
+# by hand): `uses:
+# sagikazarmark/niximiuz/.github/workflows/deploy.yaml@<ref>`.
+# The caller grants contents: read and packages: write, and sets the
+# concurrency group. Only the default branch should deploy: limit the
+# staging and live environments to it, so a run from any other branch
+# fails at its first job.
+name: Deploy
+
+on:
+  workflow_call:
+    inputs:
+      working-directory:
+        description: "The directory of the content repository's flake, relative to its root (default: the root)"
+        required: false
+        type: string
+        default: .
+      kind:
+        description: Content kind
+        required: true
+        type: string
+      name:
+        description: Content name (its directory, e.g. niximiuz-example)
+        required: true
+        type: string
+      ref:
+        description: "Commit to deploy (default: the one the run is for)"
+        required: false
+        type: string
+        default: ""
+    secrets:
+      IXIMIUZ_SESSION_ID:
+        required: true
+      IXIMIUZ_ACCESS_TOKEN:
+        required: true
+
+permissions:
+  contents: read
+
+# GitHub's bash with pipefail, which a step without `shell` lacks. Jobs
+# run in the flake's directory: workflow-level defaults can't read
+# inputs.
+defaults:
+  run:
+    shell: bash
+
+env:
+  KIND: ${{ inputs.kind }}
+  NAME: ${{ inputs.name }}
+
+jobs:
+  staging:
+    name: Deploy to staging
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: ${{ inputs.working-directory }}
+    timeout-minutes: 60
+
+    permissions:
+      contents: read
+      packages: write
+
+    environment:
+      name: staging
+      url: ${{ steps.push.outputs.url }}
+
+    env:
+      TARGET: staging
+
+    # The same steps deploy to live: TARGET tells them apart.
+    steps: &deploy
+      - name: Validate inputs
+        working-directory: .
+        run: |
+          if [[ ! "$NAME" =~ ^[a-z0-9][a-z0-9-]*$ ]]; then
+            echo "::error::Invalid content name: $NAME"
+            exit 1
+          fi
+
+      - name: Checkout repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ inputs.ref || github.sha }}
+          persist-credentials: false
+
+      - name: Set up Docker Buildx
+        uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
+
+      # `niximiuz push` runs buildx itself: expose the Actions cache's URL and token to it.
+      - name: Expose GitHub runtime
+        uses: crazy-max/ghaction-github-runtime@878d8b7a6623bf7103d29f99dc61bf060c1253a5 # v4.1.0
+
+      - name: Log in to GitHub Container Registry
+        uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Install Nix
+        uses: cachix/install-nix-action@13d8dd58da0234aa297dedd986986ccb8e7f3e24 # v31.11.1
+
+      # The command line of the niximiuz the flake locks, so it matches the
+      # library that builds the content. It brings labctl, jq and yq.
+      - name: Install niximiuz
+        run: |
+          nix build --no-write-lock-file --out-link "$RUNNER_TEMP/niximiuz" .#niximiuz
+          echo "$RUNNER_TEMP/niximiuz/bin" >> "$GITHUB_PATH"
+
+      # --create: an entry's first deployment creates it.
+      - name: Push
+        id: push
+        env:
+          IXIMIUZ_SESSION_ID: ${{ secrets.IXIMIUZ_SESSION_ID }}
+          IXIMIUZ_ACCESS_TOKEN: ${{ secrets.IXIMIUZ_ACCESS_TOKEN }}
+        run: |
+          shown=$(niximiuz push "$KIND" "$NAME" --env "$TARGET" --create -o json)
+          echo "url=$(jq -r '.url // empty' <<<"$shown")" >> "$GITHUB_OUTPUT"
+
+  # On staging, a failure holds the deployment back from live.
+  test-staging:
+    name: Test
+    needs: staging
+    uses: ./.github/workflows/test.yaml
+    with:
+      working-directory: ${{ inputs.working-directory }}
+      env: staging
+      entries: ${{ format('[{{"kind":"{0}","name":"{1}"}}]', inputs.kind, inputs.name) }}
+      ref: ${{ inputs.ref || github.sha }}
+    secrets:
+      IXIMIUZ_SESSION_ID: ${{ secrets.IXIMIUZ_SESSION_ID }}
+      IXIMIUZ_ACCESS_TOKEN: ${{ secrets.IXIMIUZ_ACCESS_TOKEN }}
+
+  live:
+    name: Deploy to live
+    needs: test-staging
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: ${{ inputs.working-directory }}
+    timeout-minutes: 60
+
+    permissions:
+      contents: read
+      packages: write
+
+    # Required reviewers on this environment pause the job until someone approves it.
+    environment:
+      name: live
+      url: ${{ steps.push.outputs.url }}
+
+    env:
+      TARGET: live
+
+    steps: *deploy
+
+  # Flags what just went out.
+  test-live:
+    name: Test
+    needs: live
+    uses: ./.github/workflows/test.yaml
+    with:
+      working-directory: ${{ inputs.working-directory }}
+      env: live
+      entries: ${{ format('[{{"kind":"{0}","name":"{1}"}}]', inputs.kind, inputs.name) }}
+      ref: ${{ inputs.ref || github.sha }}
+    secrets:
+      IXIMIUZ_SESSION_ID: ${{ secrets.IXIMIUZ_SESSION_ID }}
+      IXIMIUZ_ACCESS_TOKEN: ${{ secrets.IXIMIUZ_ACCESS_TOKEN }}

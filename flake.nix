@@ -48,6 +48,16 @@
       # Strip the `content` attr from `./lib/core`'s output so the content
       # layer is fed just the pure-core surface, not the combined bundle.
       pureCore = pkgs: removeAttrs (import ./lib/core { inherit pkgs; }) [ "content" ];
+
+      # The niximiuz command line (cli/), versioned by this flake's revision,
+      # with labctl's release binary: `pkgs` needs labx's overlay.
+      niximiuzFor =
+        pkgs:
+        import ./cli {
+          inherit pkgs;
+          labctl = pkgs.labctl-bin;
+          version = self.shortRev or self.dirtyShortRev or "dev";
+        };
     in
     {
       # Library surface, four independently importable layers grouped
@@ -97,6 +107,11 @@
       mkEnvironmentPackages =
         { pkgs, content }: (import ./lib/flake { inherit pkgs; }).flattenEnvironment content;
 
+      # Every entry, as a list of `{ kind; name; }`, without building
+      # anything. Equivalent to `(lib.flake { inherit pkgs; }).mkEntries
+      # content`.
+      mkEntries = { pkgs, content }: (import ./lib/flake { inherit pkgs; }).mkEntries content;
+
       # A JSON map of every entry to a hash of what it publishes, to find
       # the entries two revisions publish differently. Equivalent to
       # `(lib.flake { inherit pkgs; }).mkFingerprints content`.
@@ -112,15 +127,30 @@
       };
 
       # labx's overlay: `labctl-bin` (labctl's release binary, which the
-      # dev shells use), `labctl` (built from source) and `labx`. Building
-      # content needs none of them.
-      overlays.default = labx.overlays.default;
+      # dev shells use), `labctl` (built from source) and `labx`, plus
+      # `niximiuz`, the command line. Building content needs none of them.
+      overlays.default = nixpkgs.lib.composeExtensions labx.overlays.default (
+        final: _: { niximiuz = niximiuzFor final; }
+      );
+
+      # The niximiuz command line (cli/): `nix run github:sagikazarmark/niximiuz -- --help`.
+      # The dev shells (tools.nix) have it too.
+      packages = forAllSystems (
+        { pkgs, ... }:
+        rec {
+          niximiuz = (pkgs.extend self.overlays.default).niximiuz;
+          default = niximiuz;
+        }
+      );
 
       formatter = forAllSystems ({ pkgs, ... }: (treefmtFor pkgs).config.build.wrapper);
 
       checks = forAllSystems (
-        { pkgs, ... }:
+        { pkgs, system }:
         {
+          # Builds it, which shellchecks it.
+          cli = self.packages.${system}.niximiuz;
+
           tests =
             pkgs.runCommand "niximiuz-tests"
               {
