@@ -2,16 +2,25 @@
 
 # @cmd Print the content changed between two git revisions.
 #
-# Compares what each entry builds at the two revisions (the flake's
-# `fingerprints`), not which files changed: an entry counts when anything
-# it is built from changed what it would push, the framework and flake
-# inputs included. The base is the merge base of the two revisions; an
-# empty base, or one whose fingerprints don't build, means everything.
-# Only committed changes count.
+# Compares the flake's `fingerprints` at the two revisions, not which
+# files changed. An entry changes in two ways, which can come together:
 #
-# A table by default; -o json prints a JSON array of {kind, name}, [] when
-# nothing changed.
+#   content  what it would push: anything it is built from, shared
+#            files, entries it refers to, the framework and flake
+#            inputs included
+#   source   any file in its directory, those it doesn't push included
+#            (solvers, tests)
+#
+# The base is the merge base of the two revisions; an empty base, or one
+# whose fingerprints don't build, means everything changed both ways. A
+# revision from before the source fingerprint has none: its entries'
+# sources count as changed. Only committed changes count.
+#
+# A table by default; -o json prints a JSON array of {kind, name,
+# content, source} (booleans), [] when nothing changed. --content lists
+# only entries whose content changed: what to deploy.
 # @option -o --output[=table|json] <FORMAT>  Output format
+# @flag --content  Only entries whose content (what they push) changed
 # @arg base  Base revision (empty: everything)
 # @arg head=HEAD  Head revision
 changed() {
@@ -26,13 +35,21 @@ changed() {
     fi
   fi
 
-  jq -nc --argjson old "$old" --argjson new "$new" '
+  # A fingerprint from before the source one is the content hash alone.
+  jq -nc --argjson old "$old" --argjson new "$new" --arg only_content "${argc_content:-0}" '
+    def both: if type == "string" then {content: ., source: null} else . // {} end;
     [$new
       | to_entries[]
-      | select($old[.key] != .value)
-      | .key
-      | split("/")
-      | {kind: .[0], name: .[1]}]
+      | ($old[.key] | both) as $was
+      | (.value | both) as $now
+      | {
+          key,
+          content: ($was.content != $now.content),
+          source: ($was.source != $now.source or $now.source == null)
+        }
+      | select(.content or (.source and $only_content != "1"))
+      | (.key | split("/")) as $id
+      | {kind: $id[0], name: $id[1], content, source}]
     | sort_by(.kind, .name)
   ' | print_entries "$argc_output" "No content changed"
 }

@@ -78,7 +78,7 @@ in
       sourceStatic = if source != null && static == null then staticFrom source else static;
       sourceRootFiles = if rootFiles == null then { } else rootFiles;
     in
-    common.withContent resolved (
+    common.withContent resolved source (
       core.mkVendor (
         restArgs
         // {

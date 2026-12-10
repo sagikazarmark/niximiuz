@@ -69,14 +69,16 @@ let
   # withContent: the content's name and title on the platform, as the
   # environment derives them from the resolved manifest, as the
   # derivation's `contentName` (the slug) and `contentTitle` (the name
-  # when the manifest has no title), to read without building. Attributes
-  # only: the output stays the same.
+  # when the manifest has no title), and its source directory as
+  # `contentSource` (null without one), to read without building.
+  # Attributes only: the output stays the same.
   withContent =
-    resolved: drv:
+    resolved: source: drv:
     drv
     // {
       contentName = resolved.name;
       contentTitle = resolved.title or resolved.name;
+      contentSource = source;
     };
 
   # contentNameFile: the `.content-name` root file carrying the slug, which
@@ -221,7 +223,7 @@ let
         };
       };
     in
-    withContent resolved (
+    withContent resolved source (
       coreBuilder (
         applyRootFiles "${label kind}.rootFiles" (
           if source == null then

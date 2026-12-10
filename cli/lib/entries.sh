@@ -1,10 +1,10 @@
 # shellcheck shell=bash
 
-# Print a JSON array of entries ({kind, name}, maybe title and tier) from
-# stdin in a format:
+# Print a JSON array of entries ({kind, name}, maybe title and tier, or
+# content and source as `changed` gives them) from stdin in a format:
 #
-#   table  KIND and NAME columns, and TITLE and TIER when entries have
-#          them;
+#   table  KIND and NAME columns, then TITLE and TIER, or CHANGED (what
+#          changed: content, source), when entries have them;
 #          nothing on stdout when there are no entries, the message
 #          (default: No entries) on stderr instead
 #   json   the array, on one line ([] when there are no entries)
@@ -22,8 +22,9 @@ print_entries() {
         return
       fi
       jq -r '
-        . as $entries
-        | (["kind", "name", "title", "tier"] | map(select(. as $key | IN("kind", "name") or any($entries[]; has($key))))) as $keys
+        map(if has("content") then .changed = ([if .content then "content" else empty end, if .source then "source" else empty end] | join(", ")) else . end)
+        | . as $entries
+        | (["kind", "name", "title", "tier", "changed"] | map(select(. as $key | IN("kind", "name") or any($entries[]; has($key))))) as $keys
         | [$keys | map(ascii_upcase)] + map([.[$keys[]] // ""])
         | (transpose | map(map(length) | max)) as $width
         | .[]

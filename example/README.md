@@ -208,16 +208,20 @@ on.
   to (re-)deploy a single entry. A newer deployment of the same entry
   cancels an older one, including one waiting for approval.
 
-An entry counts as changed when what it would push changes, not when
-its files do. `niximiuz changed` builds the flake's `fingerprints` (a hash of
-each entry's output in every named environment, bake file included) at
-both revisions and compares them. So a change to shared files, to an
+An entry changes in two ways. Its **content** changes when what it would
+push does: `niximiuz changed` builds the flake's `fingerprints` (a hash
+of each entry's output in every named environment, bake file included)
+at both revisions and compares them. So a change to shared files, to an
 entry another one refers to, to the niximiuz framework or to a flake
 input counts for exactly the entries whose output it changes, and a
-change that leaves the output alone (a comment, a refactor) counts for
-none. The base is the merge base of the two revisions; if its
-fingerprints don't build (they predate this, say), everything counts.
-Only committed changes count.
+change that leaves the output alone (a refactor) doesn't. Its **source**
+changes when any file in its directory does, those it doesn't push
+included: a solver, tests, notes. A pull request previews and tests
+entries changed either way; Release deploys only those whose content
+changed (`niximiuz changed --content`): a solver or test fix alone was
+tested on the preview, and has nothing new to push. The base is the
+merge base of the two revisions; if its fingerprints don't build (they
+predate this, say), everything counts. Only committed changes count.
 
 To preview locally, against a made-up id:
 
@@ -336,10 +340,10 @@ timed out) stops the entry's sessions with `niximiuz stop`.
   on staging, live or a pull request's preview (`pr-12`). The tests come from the branch you start
   it from.
 
-Tests count as part of an entry only through what it pushes: a change
-to tests or a solver alone doesn't make the entry changed, so the
-preview and release workflows don't run it. Start "Test" from the
-branch instead, on the PR's preview.
+A change to an entry's tests or solver alone makes its pull request
+preview and test it, but doesn't deploy it. A test or solver outside
+the entry's directory (a shared script) doesn't count for it: start
+"Test" from the branch instead, on the PR's preview.
 
 A course removed and created again under the same name (a reopened PR,
 a workspace pushed again after `niximiuz remove`) can't be tested for

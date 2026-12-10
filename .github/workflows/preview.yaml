@@ -87,6 +87,8 @@ jobs:
           PREVIEW: ${{ steps.preview.outputs.enabled }}
           PREVIEW_ID: pr-${{ github.event.pull_request.number }}
         run: |
+          # What the entries push, or any file of theirs (a solver, tests)
+          # changed: either way, preview and test them.
           matrix=$(niximiuz changed -o json "$BASE_SHA" "$HEAD_SHA")
           echo "Changed content: $matrix"
           if ! jq -e 'type == "array"' <<<"$matrix" > /dev/null; then

@@ -68,9 +68,12 @@ That gives, for every system:
 - `legacyPackages.<system>.entries`: every entry, as a list of
   `{ kind; name; }`, evaluated without building anything. The command
   line lists entries from it.
-- `legacyPackages.<system>.fingerprints`: a JSON map of every entry to a
-  hash of what it pushes. Compare two revisions' to find the entries
-  to preview or release.
+- `legacyPackages.<system>.fingerprints`: a JSON map of every entry to
+  two hashes: `content`, of what it pushes, and `source`, of its source
+  directory (solvers and tests included). Compare two revisions' to find
+  the entries to preview (either changed) or release (content changed).
+  Each entry's derivation carries its source directory as
+  `contentSource`.
 - `checks.<system>`: every package, so `nix flake check` builds every entry.
 - `devShells.<system>.default`: the tools pushing takes (the niximiuz
   command line, labctl, just, jq, yq). labctl is its release binary, `labctl-bin` from
@@ -170,8 +173,9 @@ scheme, call `mkContentPipeline` and the projections directly:
         # Every entry, as [{ kind; name; }]: what the command line lists.
         entries = niximiuz.mkEntries { inherit pkgs content; };
 
-        # JSON map of every entry to a hash of what it pushes: compare
-        # two revisions' to find the entries to preview or release.
+        # JSON map of every entry to hashes of what it pushes and of its
+        # source: compare two revisions' to find the entries to preview
+        # or release.
         fingerprints = niximiuz.mkFingerprints { inherit pkgs content; };
       };
     };
@@ -208,12 +212,16 @@ niximiuz lab ensure tutorial foo-bar    # create tutorial foo-bar on iximiuz Lab
 niximiuz lab remove tutorial foo-bar    # remove it, if it exists
 ```
 
-`niximiuz changed [BASE] [HEAD]` prints the entries whose output differs
+`niximiuz changed [BASE] [HEAD]` prints the entries that changed
 between the merge base of the two revisions and `HEAD`, by comparing
-their fingerprints. An empty base, or one whose fingerprints don't
-build, means every entry. Only committed changes count. It prints a
-table, or with `-o json` a JSON array of `{kind, name}` (`[]` when
-nothing changed) for scripts and CI.
+their fingerprints, and how: `content` (what it pushes) and `source`
+(any file in its directory, solvers and tests included). `--content`
+lists only content changes: what to deploy. An empty base, or one whose
+fingerprints don't build, means every entry, both ways; a revision from
+before the source fingerprint counts every source as changed. Only
+committed changes count. It prints a table, or with `-o json` a JSON
+array of `{kind, name, content, source}` (`[]` when nothing changed) for
+scripts and CI.
 
 Commands that work with an entry take its environment as `-e, --env`,
 else `$NIXIMIUZ_ENV`: `push` and `remove` need one, the others
@@ -379,7 +387,7 @@ run that version's command line.
 | `mkPackages` | `{ pkgs, content }: → { "<kind>-<entry>-<environment>" = drv; "bake-<module>" = drv; ... }` | Shorthand for `lib.flake.mkPackages`. |
 | `mkEnvironmentPackages` | `{ pkgs, content }: → { "<kind>-<entry>" = drv; ... }` | The same for one environment's content, such as `content.preview { ... }`. |
 | `mkEntries` | `{ pkgs, content }: → [{ kind, name }]` | Every entry of a content pipeline, kind singular, by kind then name. Evaluates only. |
-| `mkFingerprints` | `{ pkgs, content }: → drv` | Builds a JSON object mapping `"<kind>/<entry>"` to a SHA-256 of what the entry pushes in every named environment. Two revisions' differ exactly for the entries whose output changed. |
+| `mkFingerprints` | `{ pkgs, content }: → drv` | Builds a JSON object mapping `"<kind>/<entry>"` to `{ content; source; }`: SHA-256s of what the entry pushes in every named environment, and of its source directory. Two revisions' `content` differ exactly for the entries whose output changed, `source` for those with any file changed. |
 | `overlays.default` | `pkgs.niximiuz` (the [command line](#command-line)), plus [labx](https://github.com/sagikazarmark/labx)'s overlay: `pkgs.labctl-bin` (labctl's release binary), `pkgs.labctl` (built from source) and `pkgs.labx` | For pushing; building content needs no extra tools. |
 | `packages.<system>.niximiuz` (`default`) | The [command line](#command-line) | `nix run github:sagikazarmark/niximiuz -- --help` |
 

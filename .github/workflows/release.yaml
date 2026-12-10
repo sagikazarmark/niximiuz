@@ -67,8 +67,10 @@ jobs:
           BEFORE: ${{ github.event.before }}
         # The first push to the branch (BEFORE is all zeros) or a force push
         # (BEFORE is gone) has no merge base: `niximiuz changed` releases everything.
+        # --content: an entry deploys when what it pushes changed, not for
+        # its solver or tests alone, which its pull request's preview tested.
         run: |
-          matrix=$(niximiuz changed -o json "$BEFORE" "$GITHUB_SHA")
+          matrix=$(niximiuz changed -o json --content "$BEFORE" "$GITHUB_SHA")
           echo "Changed content: $matrix"
           if ! jq -e 'type == "array"' <<<"$matrix" > /dev/null; then
             echo "::error::Change detection did not return a JSON array"
