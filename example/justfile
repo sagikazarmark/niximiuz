@@ -479,13 +479,18 @@ solve kind name env=default_env:
 # Assumes the content has already been published (`just publish ...`) and
 # that the caller is authenticated (`labctl auth login ...`).
 #
-#   kind    : playground | tutorial | challenge
+#   kind    : playground | tutorial | challenge | course
 #   tier    : premium | free (default: premium)
 #
-# Playgrounds: runs playgrounds/<name>/tests.sh over `labctl ssh`.
+# Playgrounds: runs playgrounds/<name>/tests.sh over `labctl ssh`, on the
+# machine of the first terminal tab, as its default user.
 # Tutorials/challenges: runs <kind>s/<name>/solution/run.sh against the
 # started session, then waits for the manifest's tasks to pass.
-[doc("Run integration tests against the live platform via labctl.")]
+# Courses: the same for every lesson with a playground, with the lesson's
+# solution/run.sh, after enrolling the caller in the course if needed.
+# Without tests.sh or a solver, only checks that the session starts.
+# With DEBUG=true, sessions are left running to inspect.
+[doc("Run integration tests against the platform via labctl.")]
 test kind name env=default_env tier="premium":
     #!/usr/bin/env bash
     set -euo pipefail
@@ -496,22 +501,130 @@ test kind name env=default_env tier="premium":
     out=$(just --justfile "{{ justfile() }}" build "$kind" {{ name }} {{ env }})
     slug=$(just --justfile "{{ justfile() }}" output-name "$out")
 
-    startArgs=(-q)
+    tierArgs=()
     if [[ "{{ tier }}" == "free" ]]; then
-      startArgs+=(--as-free-tier-user)
+      tierArgs+=(--as-free-tier-user)
     fi
 
     src="{{ justfile_directory() }}/${kind}s/{{ name }}"
 
-    if [[ "$kind" == "playground" ]]; then
-      playId=$(labctl playground start "${startArgs[@]}" "$slug")
-      trap '[[ ${DEBUG:-} != true ]] && labctl playground destroy "$playId"' EXIT
-      labctl ssh --machine ubuntu --user laborant "$playId" < "$src/tests.sh"
-    else
-      labctl "$kind" stop "$slug" >/dev/null 2>&1 || true
-      labctl "$kind" start "${startArgs[@]}" --no-open --no-ssh "$slug"
-      playId=$(labctl playground list -q --filter "$kind=$slug" | head -1)
-      trap '[[ ${DEBUG:-} != true ]] && labctl "$kind" stop "$slug"' EXIT
-      "$src/solution/run.sh" "$playId"
+    # Run a solver against a session, then wait for its tasks to pass.
+    solve() {
+      local solver="$1" playId="$2"
+      if [[ ! -f "$solver" ]]; then
+        echo "No solver at $solver: the session started, nothing else to check"
+        return
+      fi
+      "$solver" "$playId"
       labctl playground tasks "$playId" --wait --fail-fast --timeout 120s
-    fi
+    }
+
+    case "$kind" in
+      playground)
+        manifest="$out/content/manifest.yaml"
+        machine=$(yq -r '[(.playground.tabs // [])[] | select(.kind == "terminal") | .machine][0] // .playground.machines[0].name' "$manifest")
+
+        playId=$(labctl playground start -q ${tierArgs[@]+"${tierArgs[@]}"} "$slug")
+        trap '[[ ${DEBUG:-} == true ]] || labctl playground destroy "$playId"' EXIT
+
+        if [[ -f "$src/tests.sh" ]]; then
+          labctl ssh --machine "$machine" "$playId" < "$src/tests.sh"
+        else
+          echo "No tests at $src/tests.sh: the session started, nothing else to check"
+        fi
+        ;;
+
+      tutorial|challenge)
+        labctl "$kind" stop "$slug" >/dev/null 2>&1 || true
+        labctl "$kind" start ${tierArgs[@]+"${tierArgs[@]}"} --no-open --no-ssh "$slug"
+        trap '[[ ${DEBUG:-} == true ]] || labctl "$kind" stop "$slug"' EXIT
+        playId=$(labctl playground list -q --filter "$kind=$slug" | head -1)
+
+        solve "$src/solution/run.sh" "$playId"
+        ;;
+
+      course)
+        content="$out/content"
+        front() { yq --front-matter=extract -r "$1" "$2"; }
+
+        # The platform's course learning endpoints (enrolling, starting a
+        # lesson) look courses up through a cache that lags behind for a
+        # few minutes after a course is created, and differs between
+        # servers: retry "not found" for up to 10 minutes.
+        # Keeps the command's stdout; reads its stderr.
+        retryNotFound() {
+          local err attempt
+          err=$(mktemp)
+          for attempt in $(seq 1 40); do
+            if "$@" 2>"$err"; then
+              rm -f "$err"
+              return 0
+            fi
+            grep -q "not found" "$err" || break
+            echo "Course not found yet, retrying in 15s ($attempt/40)" >&2
+            sleep 15
+          done
+          cat "$err" >&2
+          rm -f "$err"
+          return 1
+        }
+
+        # Succeeds when enrolled, including already.
+        enroll() {
+          local err
+          err=$(labctl api "/courses/$1/learning" --method POST --silent 2>&1) \
+            || [[ "$err" == *"already enrolled"* ]] \
+            || { printf '%s\n' "$err" >&2; return 1; }
+        }
+
+        indexes=()
+        while IFS= read -r index; do
+          indexes+=("$index")
+        done < <(find "$content" -mindepth 2 -name 00-index.md | sort)
+
+        tested=0
+        for index in ${indexes[@]+"${indexes[@]}"}; do
+          [[ "$(front .kind "$index")" == lesson ]] || continue
+          [[ -n "$(front '.playground.name // ""' "$index")" ]] || continue
+
+          # The output mirrors the source tree, minus lessons/ and modules/.
+          rel=$(dirname "${index#"$content/"}")
+          lesson=$(front .name "$index")
+          lessonArgs=()
+          if [[ "$rel" == */* ]]; then
+            lessonArgs+=(--module "$(front .name "$content/${rel%%/*}/00-index.md")")
+            lessonSrc="$src/modules/$rel"
+          else
+            lessonSrc="$src/lessons/$rel"
+          fi
+
+          # Lessons start only for someone enrolled in the course, as
+          # opening it on the website does. A new course (a preview) has
+          # no one enrolled.
+          if (( tested == 0 )); then
+            echo "==> Enrolling in $slug"
+            retryNotFound enroll "$slug"
+          fi
+
+          echo "==> Lesson $rel"
+          # A subshell per lesson, so each gets its own cleanup.
+          (
+            labctl course stop ${lessonArgs[@]+"${lessonArgs[@]}"} "$slug" "$lesson" >/dev/null 2>&1 || true
+            playId=$(retryNotFound labctl course start -q ${tierArgs[@]+"${tierArgs[@]}"} ${lessonArgs[@]+"${lessonArgs[@]}"} --no-open --no-ssh "$slug" "$lesson")
+            trap '[[ ${DEBUG:-} == true ]] || labctl course stop ${lessonArgs[@]+"${lessonArgs[@]}"} "$slug" "$lesson"' EXIT
+
+            solve "$lessonSrc/solution/run.sh" "$playId"
+          )
+          tested=$((tested + 1))
+        done
+
+        if (( tested == 0 )); then
+          echo "No lessons with a playground in course {{ name }}: nothing to test"
+        fi
+        ;;
+
+      *)
+        echo "Can't test a $kind" >&2
+        exit 1
+        ;;
+    esac

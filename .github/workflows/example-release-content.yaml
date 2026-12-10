@@ -112,6 +112,23 @@ jobs:
           IXIMIUZ_ACCESS_TOKEN: ${{ secrets.IXIMIUZ_ACCESS_TOKEN }}
         run: echo "url=$(devenv shell just url "$KIND" "$NAME" "$TARGET" | tail -n 1)" >> "$GITHUB_OUTPUT"
 
+      # On staging, a failure holds the release back from live; on live,
+      # it flags what just went out.
+      - name: Test (premium tier)
+        id: premium
+        env:
+          IXIMIUZ_SESSION_ID: ${{ secrets.IXIMIUZ_SESSION_ID }}
+          IXIMIUZ_ACCESS_TOKEN: ${{ secrets.IXIMIUZ_ACCESS_TOKEN }}
+        run: devenv shell just test "$KIND" "$NAME" "$TARGET" premium
+
+      - name: Test (free tier)
+        # Also after the premium tier fails, as long as it ran.
+        if: ${{ !cancelled() && (steps.premium.outcome == 'success' || steps.premium.outcome == 'failure') }}
+        env:
+          IXIMIUZ_SESSION_ID: ${{ secrets.IXIMIUZ_SESSION_ID }}
+          IXIMIUZ_ACCESS_TOKEN: ${{ secrets.IXIMIUZ_ACCESS_TOKEN }}
+        run: devenv shell just test "$KIND" "$NAME" "$TARGET" free
+
   live:
     name: Release to live
     needs: staging
