@@ -201,7 +201,8 @@ and so on.
   "Pull request / Checks" sums up the matrix as a single status
   check: the one to require in branch protection.
 - **Release** (`example-release.yaml`): on a push to `main`,
-  starts one "Deploy" run per changed entry. A
+  starts one "Deploy" run per changed entry, named by its title
+  ("Example deploy / Course: Niximiuz Simple Example"). A
   first push or a force push releases everything. Deployments don't wait
   for each other: when a push adds a playground along with content that
   uses it, approve the playground for live first, and re-run a staging

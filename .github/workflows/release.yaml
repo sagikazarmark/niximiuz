@@ -18,7 +18,7 @@ on:
         type: string
         default: .
       deploy-workflow:
-        description: "The content repository's Deploy workflow (its file name): started per entry with kind, name and ref"
+        description: "The content repository's Deploy workflow (its file name): started per entry with kind, name, ref and title"
         required: false
         type: string
         default: deploy.yaml
@@ -42,6 +42,8 @@ jobs:
         working-directory: ${{ inputs.working-directory }}
 
     outputs:
+      # {kind, name, title, label} of each changed entry, titled as live
+      # shows it.
       matrix: ${{ steps.changed.outputs.matrix }}
 
     steps:
@@ -76,6 +78,8 @@ jobs:
             echo "::error::Change detection did not return a JSON array"
             exit 1
           fi
+          # Titles, to name the Deploy runs by: as live shows them.
+          matrix=$(niximiuz entries -o json --entries "$matrix" --env live)
           echo "matrix=$matrix" >> "$GITHUB_OUTPUT"
 
   dispatch:
@@ -106,10 +110,11 @@ jobs:
           jq -c '.[]' <<<"$MATRIX" | while read -r entry; do
             kind=$(jq -r .kind <<<"$entry")
             name=$(jq -r .name <<<"$entry")
+            title=$(jq -r '"\(.label): \(.title)"' <<<"$entry")
 
-            echo "Deploying $kind/$name"
+            echo "Deploying $kind/$name ($title)"
             gh workflow run "$DEPLOY_WORKFLOW" --repo "$REPO" --ref "$GITHUB_REF_NAME" \
-              -f kind="$kind" -f name="$name" -f ref="$GITHUB_SHA"
+              -f kind="$kind" -f name="$name" -f ref="$GITHUB_SHA" -f title="$title"
 
-            echo "- \`$kind/$name\`" >> "$GITHUB_STEP_SUMMARY"
+            echo "- $title (\`$kind/$name\`)" >> "$GITHUB_STEP_SUMMARY"
           done

@@ -328,7 +328,7 @@ repository calls each from a short workflow of its own:
 | --- | --- | --- |
 | `pull-request.yaml` | Pull request (`pull_request`: opened, synchronize, reopened, closed) | Pushes each changed entry as a preview (`pr-<number>`), tests them, comments the links; removes the previews on close. A fork's PR only builds. |
 | `release.yaml` | Release (`push` to the default branch) | Starts one Deploy run per changed entry. |
-| `deploy.yaml` | Deploy (`workflow_dispatch`: `kind`, `name`, `ref`) | Pushes the entry to staging, tests it, waits for approval on the `live` environment, pushes it to live, tests it again. |
+| `deploy.yaml` | Deploy (`workflow_dispatch`: `kind`, `name`, `ref`, `title`) | Pushes the entry to staging, tests it, waits for approval on the `live` environment, pushes it to live, tests it again. |
 | `test.yaml` | Test (`workflow_dispatch`: `env`, `kind`, `name`, `tier`) | Tests content against an environment, one job per test and tier. Pull request and Deploy call it too. |
 
 ```yaml
@@ -370,7 +370,11 @@ What stays with the caller:
   default branch.
 - **Deploy's inputs:** Release starts the repository's `deploy.yaml`
   (its `deploy-workflow` input; the example's is `example-deploy.yaml`)
-  with `kind`, `name` and `ref`.
+  with `kind`, `name`, `ref` and `title`, the entry's label and live
+  title (`Course: Observability 101`). The caller declares all four, or
+  GitHub refuses the run; it names the run by the title, as a called
+  workflow's `run-name` is ignored:
+  `run-name: Deploy / ${{ inputs.title || format('{0} / {1}', inputs.kind, inputs.name) }}`.
 
 Pin `<ref>` to the niximiuz version `flake.lock` holds: the workflows
 run that version's command line.
