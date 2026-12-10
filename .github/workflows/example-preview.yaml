@@ -238,12 +238,12 @@ jobs:
 
       - name: Test (premium tier)
         id: premium
-        run: devenv shell just test "$KIND" "$NAME" "$PREVIEW_ID" premium
+        run: devenv shell just test "$KIND" "$NAME" "$PREVIEW_ID" --tier premium
 
       - name: Test (free tier)
         # Also after the premium tier fails, as long as it ran.
         if: ${{ !cancelled() && (steps.premium.outcome == 'success' || steps.premium.outcome == 'failure') }}
-        run: devenv shell just test "$KIND" "$NAME" "$PREVIEW_ID" free
+        run: devenv shell just test "$KIND" "$NAME" "$PREVIEW_ID" --tier free
 
   comment:
     name: Comment

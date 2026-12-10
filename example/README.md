@@ -234,48 +234,74 @@ The workflows need, in the repository settings:
 ## Integration testing
 
 `just test` runs an entry against the platform via `labctl`. Publish
-first, authenticate (`labctl auth login ...`), then:
+first, authenticate (`labctl auth login`), then:
 
 ```bash
 just test playground niximiuz-example live              # start → ssh tests.sh → destroy
 just test tutorial niximiuz-example live                # start → solver → wait on tasks
 just test challenge niximiuz-example live               # same flow as tutorial
 just test course niximiuz-modular-example live          # the same, per lesson with a playground
-just test tutorial niximiuz-example live free           # as a free tier user
+just test tutorial niximiuz-example live --tier free    # as a free tier user
 ```
 
-Playgrounds run `playgrounds/<name>/tests.sh` over SSH, on the machine
-of the first terminal tab, as its default user. Tutorials and
-challenges run `<kind>s/<name>/solution/run.sh` against a running
+Playgrounds run `playgrounds/<name>/tests/run.sh` with the session's
+ID, for tests that need several machines, else `tests.sh` over SSH, on
+the machine of the first terminal tab, as its default user. Tutorials
+and challenges run `<kind>s/<name>/solution/run.sh` against a running
 session, then `labctl playground tasks --wait --fail-fast` drains the
 `tasks = { ... }` block in the manifest. A course does the same for each
 lesson with a `playground` in its `manifest.nix`, with the lesson's
 `solution/run.sh`, after enrolling you in the course, as opening it on
 the website does: lessons start only for someone enrolled. For a few
 minutes after a course is created, the platform answers "not found" to
-both, so the test retries for up to 10 minutes. Without `tests.sh` or a
-solver, a test only checks
-that the session starts. The tutorial, the challenge and a lesson in
-each course run on the example playground, referenced with
-`lib.nameOf`. `solution/` directories are not published. Set
-`DEBUG=true` to leave sessions running.
+both, so the test retries for up to 10 minutes. Without tests or a
+solver, a test only checks that the session starts. The tutorial, the
+challenge and a lesson in each course run on the example playground,
+referenced with `lib.nameOf`. `solution/` and `tests/` directories are
+not published.
 
-CI runs the tests on both tiers, one session at a time:
+### In your workspace
+
+```bash
+export NIXIMIUZ_ENV=mark
+just publish tutorial niximiuz-example
+just test tutorial niximiuz-example                     # premium tier
+just test tutorial niximiuz-example --tier free
+```
+
+A workspace entry refers to the staging copies of everything else. To
+test on your own copy of the playground, publish both with
+`NIXIMIUZ_INCLUDE` set (see [Working copies](#working-copies)), and keep
+it set for `just test`.
+
+To work on a solver, start a session (`just start tutorial
+niximiuz-example`), then run the solver against it as often as you like
+(`just solve tutorial niximiuz-example`). With `DEBUG=true`, `just test`
+leaves its sessions running.
+
+### In CI
+
+The workflows log in with `labctl auth login`, which also generates the
+SSH key `labctl ssh` needs, and test on both tiers, one session at a
+time:
 
 - **Example preview**: once every preview of the PR is published, each
   one is tested. A failure fails "Example preview checks".
 - **Example release content**: after each publish. A failure on staging
   holds the release back from live.
+- **Example test** (`.github/workflows/example-test.yaml`): by hand,
+  without publishing: every entry, every entry of a kind, or one entry,
+  on staging or live. The tests come from the branch you start it from.
+
+Tests count as part of an entry only through what it publishes: a change
+to tests or a solver alone doesn't make the entry changed, so the
+preview and release workflows don't run it. Start "Example test" from
+the branch instead.
 
 A course removed and created again under the same name (a reopened PR,
 a workspace published again after `just unpreview`) can't be tested for
 a while: the platform resolves the name to the removed course when
 enrolling.
-
-Tests count as part of an entry only through what it publishes: a change
-to `tests.sh` or a solver alone doesn't make the entry changed, so
-neither workflow runs it. Run `just test` against your workspace, or
-start "Example release content" by hand.
 
 ## What CI does with this
 

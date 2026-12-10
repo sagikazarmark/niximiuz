@@ -125,12 +125,12 @@ jobs:
       # it flags what just went out.
       - name: Test (premium tier)
         id: premium
-        run: devenv shell just test "$KIND" "$NAME" "$TARGET" premium
+        run: devenv shell just test "$KIND" "$NAME" "$TARGET" --tier premium
 
       - name: Test (free tier)
         # Also after the premium tier fails, as long as it ran.
         if: ${{ !cancelled() && (steps.premium.outcome == 'success' || steps.premium.outcome == 'failure') }}
-        run: devenv shell just test "$KIND" "$NAME" "$TARGET" free
+        run: devenv shell just test "$KIND" "$NAME" "$TARGET" --tier free
 
   live:
     name: Release to live
