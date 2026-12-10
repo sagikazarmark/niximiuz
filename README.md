@@ -289,7 +289,8 @@ the lessons under a course path, or the entries `--entries` names (as
 `changed -o json` prints them). With `-o json` it is a CI matrix of
 `{kind, name, title, label, tier}`: each row is one `niximiuz test KIND
 NAME --tier TIER`, a lesson named by its path, and `title` (as the environment
-shows it, `[PR-6] Course › Lesson` for a lesson) and `label` (the kind,
+shows it, `[PR-6] Course › Lesson 2.1: Title` for the first lesson of
+the second module) and `label` (the kind,
 capitalized) name its job.
 
 `niximiuz lab ...` commands work with iximiuz Labs directly, by the names
