@@ -29,7 +29,7 @@ let
 in
 {
   options.niximiuz = {
-    enable = lib.mkEnableOption "the tools niximiuz content repositories publish with (labctl, just, jq, yq)";
+    enable = lib.mkEnableOption "the tools niximiuz content repositories push with (niximiuz, labctl, just, jq, yq)";
 
     labctl.package = lib.mkOption {
       type = lib.types.package;
@@ -37,7 +37,7 @@ in
         pkgs.labctl-bin
           or (throw "niximiuz.labctl.package: pkgs has no labctl-bin; add `overlays: [ default ]` to the niximiuz input in devenv.yaml, or set this option");
       defaultText = lib.literalExpression "pkgs.labctl-bin";
-      description = "The labctl to publish with. The default, labctl's release binary, comes from niximiuz's overlay.";
+      description = "The labctl to push with. The default, labctl's release binary, comes from niximiuz's overlay.";
     };
   };
 

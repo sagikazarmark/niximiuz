@@ -78,18 +78,20 @@ in
       sourceStatic = if source != null && static == null then staticFrom source else static;
       sourceRootFiles = if rootFiles == null then { } else rootFiles;
     in
-    core.mkVendor (
-      restArgs
-      // {
-        inherit name;
-        body = sourceBody;
-        manifest = builtins.removeAttrs resolved [ "name" ];
-        pages = sourcePages;
-        static = sourceStatic;
-        rootFiles =
-          sourceRootFiles
-          // common.contentNameFile resolved.name
-          // common.accessControlFile "vendor" env manifest;
-      }
+    common.withContent resolved (
+      core.mkVendor (
+        restArgs
+        // {
+          inherit name;
+          body = sourceBody;
+          manifest = builtins.removeAttrs resolved [ "name" ];
+          pages = sourcePages;
+          static = sourceStatic;
+          rootFiles =
+            sourceRootFiles
+            // common.contentNameFile resolved.name
+            // common.accessControlFile "vendor" env manifest;
+        }
+      )
     );
 }

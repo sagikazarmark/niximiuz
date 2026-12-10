@@ -16,7 +16,7 @@
   # this file. legacyPackages holds the on-demand environments
   # (`preview { id; include; }`, `workspace { ... }`), which `just build`
   # uses for ids other than live and staging, and the fingerprints
-  # `just changed` compares. devShells.default has the recipes' tools,
+  # `niximiuz changed` compares. devShells.default has the recipes' tools,
   # like devenv.nix. `nix flake check` builds every entry.
   outputs =
     {

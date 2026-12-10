@@ -1,10 +1,12 @@
-name: Example release
+name: Release
 
-# Starts one "Example release content" run per changed example content item, so
-# each one gets its own approval for live and its own concurrency group.
+# Releases what a push to main changes: starts one "Deploy" run per
+# changed entry, so each one gets its own approval for live and its own
+# concurrency group.
 
-# Every push: a change outside example/ (the framework, a flake input) can
-# change what the example builds, and `just changed` tells.
+# Every push: a change outside the content (shared files, the framework, a
+# flake input) can change what an entry builds, and `niximiuz changed`
+# tells.
 on:
   push:
     branches: [main]
@@ -14,7 +16,11 @@ permissions:
 
 defaults:
   run:
+    # The content repository's flake: drop it where the flake is at the
+    # root.
     working-directory: example
+    # GitHub's bash with pipefail, which a step without `shell` lacks.
+    shell: bash
 
 jobs:
   detect:
@@ -31,21 +37,24 @@ jobs:
           fetch-depth: 0
           persist-credentials: false
 
-      # The devenv config lives in example/: `devenv shell` builds it on first use.
-      - name: Set up devenv
-        uses: sagikazarmark/setup-devenv@c36f9e57ca50ee1a6dad1a05a1a684e321f8096a # v0.3.0
-        with:
-          build-shell: false
+      - name: Install Nix
+        uses: cachix/install-nix-action@13d8dd58da0234aa297dedd986986ccb8e7f3e24 # v31.11.1
+
+      # The command line of the niximiuz the flake locks, so it matches the
+      # library that builds the content. It brings labctl, jq and yq.
+      - name: Install niximiuz
+        run: |
+          nix build --no-write-lock-file --out-link "$RUNNER_TEMP/niximiuz" .#niximiuz
+          echo "$RUNNER_TEMP/niximiuz/bin" >> "$GITHUB_PATH"
 
       - name: Detect changed content
         id: changed
         env:
           BEFORE: ${{ github.event.before }}
         # The first push to the branch (BEFORE is all zeros) or a force push
-        # (BEFORE is gone) has no merge base: `just changed` releases everything.
+        # (BEFORE is gone) has no merge base: `niximiuz changed` releases everything.
         run: |
-          set -o pipefail
-          matrix=$(devenv shell just changed "$BEFORE" "$GITHUB_SHA" | tail -n 1)
+          matrix=$(niximiuz changed -o json "$BEFORE" "$GITHUB_SHA")
           echo "Changed content: $matrix"
           if ! jq -e 'type == "array"' <<<"$matrix" > /dev/null; then
             echo "::error::Change detection did not return a JSON array"
@@ -54,7 +63,7 @@ jobs:
           echo "matrix=$matrix" >> "$GITHUB_OUTPUT"
 
   dispatch:
-    name: Start releases
+    name: Start deployments
     needs: detect
     if: needs.detect.outputs.matrix != '[]'
     runs-on: ubuntu-latest
@@ -63,7 +72,7 @@ jobs:
       actions: write
 
     steps:
-      - name: Start a release per content item
+      - name: Start a deployment per entry
         working-directory: .
         env:
           GH_TOKEN: ${{ github.token }}
@@ -73,7 +82,7 @@ jobs:
           {
             echo "### Releases"
             echo
-            echo "Commit \`${GITHUB_SHA:0:7}\`. Approve each one for live in its [Example release content run]($GITHUB_SERVER_URL/$REPO/actions/workflows/example-release-content.yaml)."
+            echo "Commit \`${GITHUB_SHA:0:7}\`. Approve each one for live in its [Deploy run]($GITHUB_SERVER_URL/$REPO/actions/workflows/deploy.yaml)."
             echo
           } >> "$GITHUB_STEP_SUMMARY"
 
@@ -81,8 +90,8 @@ jobs:
             kind=$(jq -r .kind <<<"$entry")
             name=$(jq -r .name <<<"$entry")
 
-            echo "Starting release of $kind/$name"
-            gh workflow run example-release-content.yaml --repo "$REPO" --ref main \
+            echo "Deploying $kind/$name"
+            gh workflow run deploy.yaml --repo "$REPO" --ref main \
               -f kind="$kind" -f name="$name" -f ref="$GITHUB_SHA"
 
             echo "- \`$kind/$name\`" >> "$GITHUB_STEP_SUMMARY"

@@ -66,11 +66,24 @@ let
     ) { } contentKinds
     // wrapPaths (prefixed "bake" (content.bakeFiles or { }));
 
+  # mkEntries: every entry, as a list of `{ kind; name; }` (kind
+  # singular), by kind then name. Evaluates only: nothing is built.
+  # `niximiuz entries` and `niximiuz tests` list entries from it.
+  mkEntries =
+    content:
+    builtins.concatMap (
+      kind:
+      map (name: {
+        kind = lib.removeSuffix "s" kind;
+        inherit name;
+      }) (builtins.attrNames (content.${kind} or { }))
+    ) contentKinds;
+
   # mkFingerprints: a derivation whose output is a JSON object mapping
   # every entry (`"<kind>/<entry>"`, kind singular) to a SHA-256 of what
-  # it builds in every named environment: the files it would publish,
+  # it builds in every named environment: the files it would push,
   # its bake file included. Two revisions' fingerprints differ for an
-  # entry exactly when publishing it would change something, whatever
+  # entry exactly when pushing it would change something, whatever
   # caused it: its own files, shared files, an entry it refers to, the
   # framework or a flake input. Building it builds every entry.
   mkFingerprints =
@@ -122,6 +135,7 @@ in
     flattenEnvironment
     wrapPaths
     mkPackages
+    mkEntries
     mkFingerprints
     ;
 }

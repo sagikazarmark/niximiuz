@@ -1,4 +1,4 @@
-name: Example preview
+name: Preview
 
 on:
   pull_request:
@@ -8,12 +8,16 @@ permissions:
   contents: read
 
 concurrency:
-  group: example-preview-${{ github.event.pull_request.number }}
+  group: preview-${{ github.event.pull_request.number }}
   cancel-in-progress: true
 
 defaults:
   run:
+    # The content repository's flake: drop it where the flake is at the
+    # root.
     working-directory: example
+    # GitHub's bash with pipefail, which a step without `shell` lacks.
+    shell: bash
 
 jobs:
   # Not on close: cleanup goes through every entry, changed or not.
@@ -23,7 +27,10 @@ jobs:
     runs-on: ubuntu-latest
 
     outputs:
+      # {kind, name} of each changed entry.
       matrix: ${{ steps.changed.outputs.matrix }}
+      # The same with title and label (Tutorial), to name jobs by.
+      jobs: ${{ steps.changed.outputs.jobs }}
       preview: ${{ steps.preview.outputs.enabled }}
 
     steps:
@@ -34,20 +41,34 @@ jobs:
           fetch-depth: 0
           persist-credentials: false
 
-      # The devenv config lives in example/: `devenv shell` builds it on first use.
-      - name: Set up devenv
-        uses: sagikazarmark/setup-devenv@c36f9e57ca50ee1a6dad1a05a1a684e321f8096a # v0.3.0
-        with:
-          build-shell: false
+      # Previews need secrets: only PRs from branches of this repository get them.
+      # Dependabot PRs come from this repository too, but run without Actions secrets.
+      - name: Decide whether to push previews
+        id: preview
+        working-directory: .
+        env:
+          ENABLED: ${{ github.event.pull_request.head.repo.full_name == github.repository && github.event.pull_request.user.login != 'dependabot[bot]' }}
+        run: echo "enabled=$ENABLED" >> "$GITHUB_OUTPUT"
+
+      - name: Install Nix
+        uses: cachix/install-nix-action@13d8dd58da0234aa297dedd986986ccb8e7f3e24 # v31.11.1
+
+      # The command line of the niximiuz the flake locks, so it matches the
+      # library that builds the content. It brings labctl, jq and yq.
+      - name: Install niximiuz
+        run: |
+          nix build --no-write-lock-file --out-link "$RUNNER_TEMP/niximiuz" .#niximiuz
+          echo "$RUNNER_TEMP/niximiuz/bin" >> "$GITHUB_PATH"
 
       - name: Detect changed content
         id: changed
         env:
           BASE_SHA: ${{ github.event.pull_request.base.sha }}
           HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+          PREVIEW: ${{ steps.preview.outputs.enabled }}
+          PREVIEW_ID: pr-${{ github.event.pull_request.number }}
         run: |
-          set -o pipefail
-          matrix=$(devenv shell just changed "$BASE_SHA" "$HEAD_SHA" | tail -n 1)
+          matrix=$(niximiuz changed -o json "$BASE_SHA" "$HEAD_SHA")
           echo "Changed content: $matrix"
           if ! jq -e 'type == "array"' <<<"$matrix" > /dev/null; then
             echo "::error::Change detection did not return a JSON array"
@@ -55,18 +76,19 @@ jobs:
           fi
           echo "matrix=$matrix" >> "$GITHUB_OUTPUT"
 
-      # Previews need secrets: only PRs from branches of this repository get them.
-      # Dependabot PRs come from this repository too, but run without Actions secrets.
-      - name: Decide whether to publish previews
-        id: preview
-        working-directory: .
-        env:
-          ENABLED: ${{ github.event.pull_request.head.repo.full_name == github.repository && github.event.pull_request.user.login != 'dependabot[bot]' }}
-        run: echo "enabled=$ENABLED" >> "$GITHUB_OUTPUT"
+          # The same entries with titles, to name jobs by: as the preview
+          # shows them, or as staging does when there is none (a build
+          # checks the staging variant).
+          if [[ "$PREVIEW" == true ]]; then
+            jobs=$(NIXIMIUZ_INCLUDE=$matrix niximiuz entries -o json --entries "$matrix" --env "$PREVIEW_ID" --preview)
+          else
+            jobs=$(niximiuz entries -o json --entries "$matrix" --env staging)
+          fi
+          echo "jobs=$jobs" >> "$GITHUB_OUTPUT"
 
   # PRs from forks: build content and images, push nothing.
   build:
-    name: Build ${{ matrix.kind }}/${{ matrix.name }}
+    name: "Build / ${{ matrix.label }}: ${{ matrix.title }}"
     runs-on: ubuntu-latest
     needs: detect
     if: needs.detect.outputs.preview != 'true' && needs.detect.outputs.matrix != '[]'
@@ -75,7 +97,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        include: ${{ fromJSON(needs.detect.outputs.matrix) }}
+        include: ${{ fromJSON(needs.detect.outputs.jobs) }}
 
     steps:
       - name: Checkout repository
@@ -91,21 +113,25 @@ jobs:
       - name: Expose GitHub runtime
         uses: crazy-max/ghaction-github-runtime@878d8b7a6623bf7103d29f99dc61bf060c1253a5 # v4.1.0
 
-      # The devenv config lives in example/: `devenv shell` builds it on first use.
-      - name: Set up devenv
-        uses: sagikazarmark/setup-devenv@c36f9e57ca50ee1a6dad1a05a1a684e321f8096a # v0.3.0
-        with:
-          build-shell: false
+      - name: Install Nix
+        uses: cachix/install-nix-action@13d8dd58da0234aa297dedd986986ccb8e7f3e24 # v31.11.1
+
+      # The command line of the niximiuz the flake locks, so it matches the
+      # library that builds the content. It brings labctl, jq and yq.
+      - name: Install niximiuz
+        run: |
+          nix build --no-write-lock-file --out-link "$RUNNER_TEMP/niximiuz" .#niximiuz
+          echo "$RUNNER_TEMP/niximiuz/bin" >> "$GITHUB_PATH"
 
       - name: Build content and images
         env:
           KIND: ${{ matrix.kind }}
           NAME: ${{ matrix.name }}
-        run: devenv shell just check "$KIND" "$NAME" staging
+        run: niximiuz check "$KIND" "$NAME" --env staging
 
-  # PRs from branches of this repository: publish a preview per changed content.
+  # PRs from branches of this repository: push a preview per changed content.
   preview:
-    name: Preview ${{ matrix.kind }}/${{ matrix.name }}
+    name: "Push / ${{ matrix.label }}: ${{ matrix.title }}"
     needs: detect
     if: needs.detect.outputs.preview == 'true' && needs.detect.outputs.matrix != '[]'
     runs-on: ubuntu-latest
@@ -122,7 +148,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        include: ${{ fromJSON(needs.detect.outputs.matrix) }}
+        include: ${{ fromJSON(needs.detect.outputs.jobs) }}
 
     env:
       KIND: ${{ matrix.kind }}
@@ -151,13 +177,17 @@ jobs:
           username: ${{ github.actor }}
           password: ${{ secrets.GITHUB_TOKEN }}
 
-      # The devenv config lives in example/: `devenv shell` builds it on first use.
-      - name: Set up devenv
-        uses: sagikazarmark/setup-devenv@c36f9e57ca50ee1a6dad1a05a1a684e321f8096a # v0.3.0
-        with:
-          build-shell: false
+      - name: Install Nix
+        uses: cachix/install-nix-action@13d8dd58da0234aa297dedd986986ccb8e7f3e24 # v31.11.1
 
-      - name: Publish preview
+      # The command line of the niximiuz the flake locks, so it matches the
+      # library that builds the content. It brings labctl, jq and yq.
+      - name: Install niximiuz
+        run: |
+          nix build --no-write-lock-file --out-link "$RUNNER_TEMP/niximiuz" .#niximiuz
+          echo "$RUNNER_TEMP/niximiuz/bin" >> "$GITHUB_PATH"
+
+      - name: Push preview
         id: preview
         env:
           IXIMIUZ_SESSION_ID: ${{ secrets.IXIMIUZ_SESSION_ID }}
@@ -165,18 +195,20 @@ jobs:
           # Everything this PR previews: references between these entries
           # resolve to their previews, references to anything else to staging.
           NIXIMIUZ_INCLUDE: ${{ needs.detect.outputs.matrix }}
+        # --create: the first run of the pull request creates the preview.
         run: |
           RESULT="$RUNNER_TEMP/$RESULT_FILE"
-          devenv shell just preview "$KIND" "$NAME" "$PREVIEW_ID" "$RESULT"
-          echo "url=$(jq -r .url "$RESULT")" >> "$GITHUB_OUTPUT"
+          niximiuz push "$KIND" "$NAME" --env "$PREVIEW_ID" --preview --create -o json > "$RESULT"
+          echo "url=$(jq -r '.url // empty' "$RESULT")" >> "$GITHUB_OUTPUT"
 
+      # Also when pushing failed: then there is no result, or an empty one.
       - name: Record result
         if: always()
         env:
           OUTCOME: ${{ steps.preview.outcome }}
         run: |
           RESULT="$RUNNER_TEMP/$RESULT_FILE"
-          if [[ ! -f "$RESULT" ]]; then
+          if [[ ! -s "$RESULT" ]]; then
             jq -n --arg kind "$KIND" --arg name "$NAME" '{kind: $kind, name: $name}' > "$RESULT"
           fi
           jq --arg status "$OUTCOME" '. + {status: $status}' "$RESULT" > "$RESULT.tmp"
@@ -191,59 +223,20 @@ jobs:
           retention-days: 7
 
   # After every preview is up: a tutorial's tests can run on a playground
-  # preview from the same PR. One session at a time, as in the release.
+  # preview from the same PR. A job per session, one at a time.
   test:
-    name: Test ${{ matrix.kind }}/${{ matrix.name }}
+    name: Test
     needs: [detect, preview]
     if: needs.detect.outputs.preview == 'true' && needs.detect.outputs.matrix != '[]'
-    runs-on: ubuntu-latest
-    # A new course can take minutes before it can be enrolled in.
-    timeout-minutes: 45
-
-    strategy:
-      fail-fast: false
-      max-parallel: 1
-      matrix:
-        include: ${{ fromJSON(needs.detect.outputs.matrix) }}
-
-    env:
-      KIND: ${{ matrix.kind }}
-      NAME: ${{ matrix.name }}
-      PREVIEW_ID: pr-${{ github.event.pull_request.number }}
-      # Build the previews the preview job published, under the same names.
-      NIXIMIUZ_PREVIEW: "true"
-      NIXIMIUZ_INCLUDE: ${{ needs.detect.outputs.matrix }}
-
-    steps:
-      - name: Checkout repository
-        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          ref: ${{ github.event.pull_request.head.sha }}
-          persist-credentials: false
-
-      # The devenv config lives in example/: `devenv shell` builds it on first use.
-      - name: Set up devenv
-        uses: sagikazarmark/setup-devenv@c36f9e57ca50ee1a6dad1a05a1a684e321f8096a # v0.3.0
-        with:
-          build-shell: false
-
-      # `labctl ssh` (solvers, tests.sh) needs the SSH key login
-      # generates. Not under the IXIMIUZ_* names: with them set, labctl
-      # is logged in already and login refuses.
-      - name: Log in to iximiuz Labs
-        env:
-          SESSION_ID: ${{ secrets.IXIMIUZ_SESSION_ID }}
-          ACCESS_TOKEN: ${{ secrets.IXIMIUZ_ACCESS_TOKEN }}
-        run: devenv shell labctl auth login --session-id "$SESSION_ID" --access-token "$ACCESS_TOKEN"
-
-      - name: Test (premium tier)
-        id: premium
-        run: devenv shell just test "$KIND" "$NAME" "$PREVIEW_ID" --tier premium
-
-      - name: Test (free tier)
-        # Also after the premium tier fails, as long as it ran.
-        if: ${{ !cancelled() && (steps.premium.outcome == 'success' || steps.premium.outcome == 'failure') }}
-        run: devenv shell just test "$KIND" "$NAME" "$PREVIEW_ID" --tier free
+    uses: ./.github/workflows/test.yaml
+    with:
+      env: pr-${{ github.event.pull_request.number }}
+      entries: ${{ needs.detect.outputs.matrix }}
+      preview: true
+      ref: ${{ github.event.pull_request.head.sha }}
+    secrets:
+      IXIMIUZ_SESSION_ID: ${{ secrets.IXIMIUZ_SESSION_ID }}
+      IXIMIUZ_ACCESS_TOKEN: ${{ secrets.IXIMIUZ_ACCESS_TOKEN }}
 
   comment:
     name: Comment
@@ -257,6 +250,7 @@ jobs:
     defaults:
       run:
         working-directory: .
+        shell: bash
 
     steps:
       - name: Download results
@@ -284,7 +278,7 @@ jobs:
 
           {
             echo "$MARKER"
-            echo "### Example preview"
+            echo "### Preview"
             echo
             echo "| Content | Status | Preview |"
             echo "| --- | --- | --- |"
@@ -295,7 +289,7 @@ jobs:
                   elif .status == "cancelled" then "⏹️ Cancelled"
                   else "❌ Failed" end
                 ) | \(
-                  if (.url // "") != "" then "[\(.preview)](\(.url))" else "-" end
+                  if (.url // "") != "" then "[\(.title // .contentName)](\(.url))" else "-" end
                 ) |"
             ' "${results[@]}"
             echo
@@ -332,11 +326,15 @@ jobs:
           ref: ${{ github.event.pull_request.head.sha }}
           persist-credentials: false
 
-      # The devenv config lives in example/: `devenv shell` builds it on first use.
-      - name: Set up devenv
-        uses: sagikazarmark/setup-devenv@c36f9e57ca50ee1a6dad1a05a1a684e321f8096a # v0.3.0
-        with:
-          build-shell: false
+      - name: Install Nix
+        uses: cachix/install-nix-action@13d8dd58da0234aa297dedd986986ccb8e7f3e24 # v31.11.1
+
+      # The command line of the niximiuz the flake locks, so it matches the
+      # library that builds the content. It brings labctl, jq and yq.
+      - name: Install niximiuz
+        run: |
+          nix build --no-write-lock-file --out-link "$RUNNER_TEMP/niximiuz" .#niximiuz
+          echo "$RUNNER_TEMP/niximiuz/bin" >> "$GITHUB_PATH"
 
       - name: Remove previews
         env:
@@ -344,10 +342,7 @@ jobs:
           IXIMIUZ_SESSION_ID: ${{ secrets.IXIMIUZ_SESSION_ID }}
           IXIMIUZ_ACCESS_TOKEN: ${{ secrets.IXIMIUZ_ACCESS_TOKEN }}
         run: |
-          set -o pipefail
-
-          # An empty base lists every entry.
-          entries=$(devenv shell just changed "" HEAD | tail -n 1)
+          entries=$(niximiuz entries -o json)
           if ! jq -e 'type == "array"' <<<"$entries" > /dev/null; then
             echo "::error::Listing the entries did not return a JSON array"
             exit 1
@@ -356,7 +351,7 @@ jobs:
           failed=0
           while IFS=$'\t' read -r kind name; do
             # Not the loop's stdin: that holds the remaining entries.
-            if ! devenv shell just unpreview "$kind" "$name" "$PREVIEW_ID" < /dev/null; then
+            if ! niximiuz remove "$kind" "$name" --env "$PREVIEW_ID" --preview < /dev/null; then
               echo "::error::Could not remove the preview of $kind/$name"
               failed=1
             fi
@@ -365,7 +360,7 @@ jobs:
 
   # Single required status check: matrix job names change from PR to PR.
   ok:
-    name: Example preview checks
+    name: Preview checks
     runs-on: ubuntu-latest
     needs: [detect, build, preview, test]
     if: always() && github.event.action != 'closed'
@@ -373,6 +368,7 @@ jobs:
     defaults:
       run:
         working-directory: .
+        shell: bash
 
     steps:
       - name: Check results
