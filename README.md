@@ -307,6 +307,65 @@ comments, one file per command in `cli/commands/` (a group's commands in
 global options in `cli/main.sh`. The build
 concatenates them and turns the result into a standalone script.
 
+## GitHub workflows
+
+Four shared workflows run a content repository's CI with the command
+line, given only Nix: each job builds the flake's `niximiuz`, the
+version its `flake.lock` holds. They live in this repository's
+`.github/workflows/`, where GitHub requires them, and a content
+repository calls each from a short workflow of its own:
+
+| Shared workflow | Caller (trigger) | What it does |
+| --- | --- | --- |
+| `preview.yaml` | Preview (`pull_request`: opened, synchronize, reopened, closed) | Pushes each changed entry as a preview (`pr-<number>`), tests them, comments the links; removes the previews on close. A fork's PR only builds. |
+| `release.yaml` | Release (`push` to the default branch) | Starts one Deploy run per changed entry. |
+| `deploy.yaml` | Deploy (`workflow_dispatch`: `kind`, `name`, `ref`) | Pushes the entry to staging, tests it, waits for approval on the `live` environment, pushes it to live, tests it again. |
+| `test.yaml` | Test (`workflow_dispatch`: `env`, `kind`, `name`, `tier`) | Tests content against an environment, one job per test and tier. Preview and Deploy call it too. |
+
+```yaml
+# .github/workflows/preview.yaml in a content repository
+name: Preview
+on:
+  pull_request:
+    types: [opened, synchronize, reopened, closed]
+permissions:
+  contents: read
+  packages: write        # the previews' images
+  pull-requests: write   # the comment
+concurrency:
+  group: preview-${{ github.event.pull_request.number }}
+  cancel-in-progress: true
+jobs:
+  preview:
+    name: Preview
+    uses: sagikazarmark/niximiuz/.github/workflows/preview.yaml@<ref>
+    secrets:
+      IXIMIUZ_SESSION_ID: ${{ secrets.IXIMIUZ_SESSION_ID }}
+      IXIMIUZ_ACCESS_TOKEN: ${{ secrets.IXIMIUZ_ACCESS_TOKEN }}
+```
+
+Every shared workflow takes `working-directory`, the flake's directory
+in the repository, default the root. The example's callers in
+`.github/workflows/` (`example-preview.yaml`, `example-release.yaml`,
+`example-deploy.yaml`, `example-test.yaml`) are the ones to copy: they
+call the shared workflows by local path and pass `working-directory:
+example`, which a repository with its flake at the root leaves out.
+What stays with the caller:
+
+- **Triggers, permissions and concurrency.** A called workflow gets at
+  most what its caller grants, and GitHub ignores its `run-name`.
+- **Secrets** `IXIMIUZ_SESSION_ID` and `IXIMIUZ_ACCESS_TOKEN`, and the
+  repository variable `NIXIMIUZ_FREE_TIER` (`false`: no free tier tests).
+- **Environments** `preview`, `staging` and `live`, with required
+  reviewers on `live` and both `staging` and `live` limited to the
+  default branch.
+- **Deploy's inputs:** Release starts the repository's `deploy.yaml`
+  (its `deploy-workflow` input; the example's is `example-deploy.yaml`)
+  with `kind`, `name` and `ref`.
+
+Pin `<ref>` to the niximiuz version `flake.lock` holds: the workflows
+run that version's command line.
+
 ## Flake outputs
 
 | Output | Signature | Notes |

@@ -1,22 +1,38 @@
+# Shared: previews a pull request's changed content. Pushes each
+# changed entry as a preview (pr-<number>) and tests them, comments the
+# links on the pull request, and removes the previews when it closes. A
+# pull request from a fork or from Dependabot gets no secrets: its
+# changed entries are only built. Called by a content repository's
+# Preview workflow, on pull_request (opened, synchronize, reopened,
+# closed): `uses:
+# sagikazarmark/niximiuz/.github/workflows/preview.yaml@<ref>`.
+# The caller grants contents: read, packages: write and pull-requests:
+# write, and sets the concurrency group.
 name: Preview
 
 on:
-  pull_request:
-    types: [opened, synchronize, reopened, closed]
+  workflow_call:
+    inputs:
+      working-directory:
+        description: "The directory of the content repository's flake, relative to its root (default: the root)"
+        required: false
+        type: string
+        default: .
+    # Empty for a pull request from a fork: then nothing is pushed.
+    secrets:
+      IXIMIUZ_SESSION_ID:
+        required: false
+      IXIMIUZ_ACCESS_TOKEN:
+        required: false
 
 permissions:
   contents: read
 
-concurrency:
-  group: preview-${{ github.event.pull_request.number }}
-  cancel-in-progress: true
-
+# GitHub's bash with pipefail, which a step without `shell` lacks. Jobs
+# run in the flake's directory: workflow-level defaults can't read
+# inputs.
 defaults:
   run:
-    # The content repository's flake: drop it where the flake is at the
-    # root.
-    working-directory: example
-    # GitHub's bash with pipefail, which a step without `shell` lacks.
     shell: bash
 
 jobs:
@@ -25,6 +41,9 @@ jobs:
     name: Detect changes
     if: github.event.action != 'closed'
     runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: ${{ inputs.working-directory }}
 
     outputs:
       # {kind, name} of each changed entry.
@@ -90,6 +109,9 @@ jobs:
   build:
     name: "Build / ${{ matrix.label }}: ${{ matrix.title }}"
     runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: ${{ inputs.working-directory }}
     needs: detect
     if: needs.detect.outputs.preview != 'true' && needs.detect.outputs.matrix != '[]'
     timeout-minutes: 60
@@ -135,6 +157,9 @@ jobs:
     needs: detect
     if: needs.detect.outputs.preview == 'true' && needs.detect.outputs.matrix != '[]'
     runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: ${{ inputs.working-directory }}
     timeout-minutes: 60
 
     permissions:
@@ -230,6 +255,7 @@ jobs:
     if: needs.detect.outputs.preview == 'true' && needs.detect.outputs.matrix != '[]'
     uses: ./.github/workflows/test.yaml
     with:
+      working-directory: ${{ inputs.working-directory }}
       env: pr-${{ github.event.pull_request.number }}
       entries: ${{ needs.detect.outputs.matrix }}
       preview: true
@@ -312,6 +338,9 @@ jobs:
   cleanup:
     name: Remove previews
     runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: ${{ inputs.working-directory }}
     if: >-
       github.event.action == 'closed'
       && github.event.pull_request.head.repo.full_name == github.repository

@@ -1,0 +1,58 @@
+name: Example test
+
+run-name: Example test / ${{ inputs.env }} / ${{ inputs.kind }} / ${{ inputs.name }} / ${{ inputs.tier }}
+
+# Test content by hand, against what an environment has: the shared
+# test.yaml workflow does the work.
+on:
+  workflow_dispatch:
+    inputs:
+      env:
+        description: "Environment: staging, live, or a pull request's preview (pr-12)"
+        required: true
+        default: staging
+        type: string
+      kind:
+        description: Content kind
+        required: true
+        default: all
+        type: choice
+        options:
+          - all
+          - playground
+          - tutorial
+          - challenge
+          - course
+      name:
+        description: "Content name, or a path into a course (course/module/lesson); empty for every entry of the kind"
+        required: false
+        type: string
+        default: ""
+      tier:
+        description: The tier to test as
+        required: true
+        default: both
+        type: choice
+        options:
+          - both
+          - premium
+          - free
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    name: Test
+    # In a content repository: sagikazarmark/niximiuz/.github/workflows/test.yaml@<ref>
+    uses: ./.github/workflows/test.yaml
+    with:
+      # The example's flake. A content repository with its flake at the root leaves it out.
+      working-directory: example
+      env: ${{ inputs.env }}
+      kind: ${{ inputs.kind }}
+      name: ${{ inputs.name }}
+      tier: ${{ inputs.tier }}
+    secrets:
+      IXIMIUZ_SESSION_ID: ${{ secrets.IXIMIUZ_SESSION_ID }}
+      IXIMIUZ_ACCESS_TOKEN: ${{ secrets.IXIMIUZ_ACCESS_TOKEN }}

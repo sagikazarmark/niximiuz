@@ -1,0 +1,55 @@
+name: Example deploy
+
+run-name: Example deploy / ${{ inputs.kind }} / ${{ inputs.name }}
+
+# Deploys one entry to staging, then to live once approved: the shared
+# deploy.yaml workflow does the work. Example release starts it for each
+# changed entry, with these inputs; start it by hand to (re-)deploy one.
+on:
+  workflow_dispatch:
+    inputs:
+      kind:
+        description: Content kind
+        required: true
+        type: choice
+        options:
+          - playground
+          - tutorial
+          - vendor
+          - challenge
+          - training
+          - course
+      name:
+        description: Content name (directory name, e.g. niximiuz-example)
+        required: true
+        type: string
+      ref:
+        description: Commit to deploy (defaults to the tip of main)
+        required: false
+        type: string
+        default: ""
+
+permissions:
+  contents: read
+  # Images, on ghcr.io.
+  packages: write
+
+# A newer deployment of the same entry supersedes an older one, including one waiting for approval.
+concurrency:
+  group: deploy-${{ inputs.kind }}-${{ inputs.name }}
+  cancel-in-progress: true
+
+jobs:
+  deploy:
+    name: Deploy
+    # In a content repository: sagikazarmark/niximiuz/.github/workflows/deploy.yaml@<ref>
+    uses: ./.github/workflows/deploy.yaml
+    with:
+      # The example's flake. A content repository with its flake at the root leaves it out.
+      working-directory: example
+      kind: ${{ inputs.kind }}
+      name: ${{ inputs.name }}
+      ref: ${{ inputs.ref }}
+    secrets:
+      IXIMIUZ_SESSION_ID: ${{ secrets.IXIMIUZ_SESSION_ID }}
+      IXIMIUZ_ACCESS_TOKEN: ${{ secrets.IXIMIUZ_ACCESS_TOKEN }}

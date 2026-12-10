@@ -1,53 +1,43 @@
+# Shared: tests content against iximiuz Labs, one job per test and tier.
+# Called by a content repository's workflows (`uses:
+# sagikazarmark/niximiuz/.github/workflows/test.yaml@<ref>`), by
+# hand through a workflow_dispatch caller, and by Preview and Deploy.
 name: Test
 
-run-name: Test / ${{ inputs.env }} / ${{ inputs.kind }} / ${{ inputs.name }} / ${{ inputs.tier }}
-
 on:
-  workflow_dispatch:
+  workflow_call:
     inputs:
+      working-directory:
+        description: "The directory of the content repository's flake, relative to its root (default: the root)"
+        required: false
+        type: string
+        default: .
       env:
         description: "Environment: staging, live, or a pull request's preview (pr-12)"
         required: true
-        default: staging
         type: string
+      entries:
+        description: "The entries to test: JSON [{kind, name}, ...], as `niximiuz changed -o json` prints them; empty for kind and name"
+        required: false
+        type: string
+        default: ""
       kind:
-        description: Content kind
-        required: true
+        description: "Content kind, or all"
+        required: false
+        type: string
         default: all
-        type: choice
-        options:
-          - all
-          - playground
-          - tutorial
-          - challenge
-          - course
       name:
         description: "Content name, or a path into a course (course/module/lesson); empty for every entry of the kind"
         required: false
         type: string
         default: ""
       tier:
-        description: The tier to test as
-        required: true
+        description: "The tier to test as: premium, free or both"
+        required: false
+        type: string
         default: both
-        type: choice
-        options:
-          - both
-          - premium
-          - free
-
-  workflow_call:
-    inputs:
-      env:
-        description: "Environment: staging, live, or a preview id"
-        required: true
-        type: string
-      entries:
-        description: "The entries to test: JSON [{kind, name}, ...], as `niximiuz changed -o json` prints them"
-        required: true
-        type: string
       preview:
-        description: "Whether env is a preview, not a workspace"
+        description: "Whether env is a preview, not a workspace (pr-<n> always is)"
         required: false
         type: boolean
         default: false
@@ -65,12 +55,11 @@ on:
 permissions:
   contents: read
 
+# GitHub's bash with pipefail, which a step without `shell` lacks. Jobs
+# run in the flake's directory: workflow-level defaults can't read
+# inputs.
 defaults:
   run:
-    # The content repository's flake: drop it where the flake is at the
-    # root.
-    working-directory: example
-    # GitHub's bash with pipefail, which a step without `shell` lacks.
     shell: bash
 
 env:
@@ -87,6 +76,9 @@ jobs:
   tests:
     name: List tests
     runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: ${{ inputs.working-directory }}
 
     outputs:
       matrix: ${{ steps.tests.outputs.matrix }}
@@ -112,13 +104,16 @@ jobs:
         id: tests
         env:
           ENTRIES: ${{ inputs.entries }}
-          # A called run has neither: it tests its entries on every tier.
-          KIND: ${{ inputs.kind || 'all' }}
+          KIND: ${{ inputs.kind }}
           NAME: ${{ inputs.name }}
-          TIER: ${{ inputs.tier || 'both' }}
+          TIER: ${{ inputs.tier }}
         run: |
           if [[ ! "$NIXIMIUZ_ENV" =~ ^(live|staging|pr-[0-9]+)$ ]]; then
             echo "::error::Test staging, live or a pull request's preview (pr-<number>), not $NIXIMIUZ_ENV"
+            exit 1
+          fi
+          if [[ ! "$TIER" =~ ^(both|premium|free)$ ]]; then
+            echo "::error::Test the premium or free tier, or both, not $TIER"
             exit 1
           fi
           if [[ "$KIND" == all && -n "$NAME" ]]; then
@@ -143,6 +138,9 @@ jobs:
     needs: tests
     if: needs.tests.outputs.matrix != '[]'
     runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: ${{ inputs.working-directory }}
     # A new course can take minutes before it can be enrolled in.
     timeout-minutes: 45
 

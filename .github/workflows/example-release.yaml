@@ -1,0 +1,23 @@
+name: Example release
+
+# Releases what a push to main changes, one Deploy run per changed
+# entry: the shared release.yaml workflow does the work.
+on:
+  push:
+    branches: [main]
+
+permissions:
+  contents: read
+  # Start the Deploy runs.
+  actions: write
+
+jobs:
+  release:
+    name: Release
+    # In a content repository: sagikazarmark/niximiuz/.github/workflows/release.yaml@<ref>
+    uses: ./.github/workflows/release.yaml
+    with:
+      # The example's flake. A content repository with its flake at the root leaves it out.
+      working-directory: example
+      # This repository's Deploy caller; a content repository's is deploy.yaml, the default.
+      deploy-workflow: example-deploy.yaml

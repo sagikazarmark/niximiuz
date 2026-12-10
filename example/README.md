@@ -171,11 +171,19 @@ shares one platform account, they can all see each other's workspaces.
 
 ## Releasing
 
-Three GitHub workflows release the example content. Their names and
-files carry no "example", to be copied into a content repository: there,
-drop `working-directory: example`, as the flake is at the root.
+Three GitHub workflows release the example content, and a fourth tests
+it by hand: `.github/workflows/example-*.yaml`. Each is a short caller
+of a shared workflow that does the work (`preview.yaml`, `release.yaml`,
+`deploy.yaml`, `test.yaml` next to them, see the niximiuz README's
+[GitHub workflows](../README.md#github-workflows)). A content repository
+copies the callers (without the `example-` prefix) with two changes: it
+references the shared workflows as
+`sagikazarmark/niximiuz/.github/workflows/<name>.yaml@<ref>`, and it
+leaves out `working-directory: example`, as its flake is at the root.
+The example's names show in the Actions tab as "Example preview" and so
+on.
 
-- **Preview** (`.github/workflows/preview.yaml`): on a pull
+- **Preview** (`example-preview.yaml`): on a pull
   request, `niximiuz changed` lists the entries the PR changes (see below).
   Each one is pushed as a preview named
   `<name>-pr-<number>` (`niximiuz push --preview`), with a `[PR-<number>]` title.
@@ -187,14 +195,15 @@ drop `working-directory: example`, as the flake is at the root.
   entries the PR changed at some point but no longer does. PRs from
   forks and from Dependabot get no secrets: they build content and
   images (`niximiuz check`) and push nothing.
-  "Preview checks" sums up the matrix as a single status check.
-- **Release** (`.github/workflows/release.yaml`): on a push to `main`,
+  "Preview / Preview checks" sums up the matrix as a single status
+  check: the one to require in branch protection.
+- **Release** (`example-release.yaml`): on a push to `main`,
   starts one "Deploy" run per changed entry. A
   first push or a force push releases everything. Deployments don't wait
   for each other: when a push adds a playground along with content that
   uses it, approve the playground for live first, and re-run a staging
   deployment that went out before the playground did.
-- **Deploy** (`.github/workflows/deploy.yaml`):
+- **Deploy** (`example-deploy.yaml`):
   pushes one entry to staging, then to live once approved. Start it by hand
   to (re-)deploy a single entry. A newer deployment of the same entry
   cancels an older one, including one waiting for approval.
@@ -303,8 +312,8 @@ and prints how to test it again and stop it.
 
 ### In CI
 
-Every test runs in the Test workflow (`.github/workflows/test.yaml`),
-which the others call. It lists the tests with `niximiuz tests`: one
+Every test runs in the shared `test.yaml` workflow, which Test (by
+hand), Preview and Deploy call. It lists the tests with `niximiuz tests`: one
 per playground, tutorial and challenge, and one per course lesson with a
 playground, named by its path, on each tier: premium, and free unless
 the repository variable `NIXIMIUZ_FREE_TIER` is `false` (for content
@@ -318,7 +327,7 @@ fails its test is left running to inspect. A run cancelled mid-test (or
 timed out) stops the entry's sessions with `niximiuz stop`.
 
 - **Preview**: once every preview of the PR is pushed, the changed
-  entries are tested on them. A failure fails "Preview checks".
+  entries are tested on them. A failure fails "Preview / Preview checks".
 - **Deploy**: after each push, as jobs of their own.
   A failure on staging holds the deployment back from live.
 - **Test**, by hand, without pushing: every entry, every entry of a

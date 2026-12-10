@@ -1,51 +1,50 @@
+# Shared: deploys one entry. Pushes it to staging and tests it there,
+# then, once approved (required reviewers on the live environment),
+# pushes it to live and tests it again. Called by a content repository's
+# Deploy workflow, which Release starts once per changed entry (or you
+# by hand): `uses:
+# sagikazarmark/niximiuz/.github/workflows/deploy.yaml@<ref>`.
+# The caller grants contents: read and packages: write, and sets the
+# concurrency group. Only the default branch should deploy: limit the
+# staging and live environments to it, so a run from any other branch
+# fails at its first job.
 name: Deploy
 
-run-name: Deploy / ${{ inputs.kind }} / ${{ inputs.name }}
-
-# Deploys one entry: pushes it to staging, tests it there, then once
-# approved pushes it to live and tests it again. Started by the Release
-# workflow for each changed entry, or by hand to (re-)deploy one.
 on:
-  workflow_dispatch:
+  workflow_call:
     inputs:
+      working-directory:
+        description: "The directory of the content repository's flake, relative to its root (default: the root)"
+        required: false
+        type: string
+        default: .
       kind:
         description: Content kind
         required: true
-        type: choice
-        options:
-          - playground
-          - tutorial
-          - vendor
-          - challenge
-          - training
-          - course
+        type: string
       name:
-        description: Content name (directory name, e.g. niximiuz-example)
+        description: Content name (its directory, e.g. niximiuz-example)
         required: true
         type: string
       ref:
-        description: Commit to deploy (defaults to the tip of main)
+        description: "Commit to deploy (default: the one the run is for)"
         required: false
         type: string
         default: ""
+    secrets:
+      IXIMIUZ_SESSION_ID:
+        required: true
+      IXIMIUZ_ACCESS_TOKEN:
+        required: true
 
 permissions:
   contents: read
 
-# Only main deploys: the staging and live environments allow no other
-# branch, so a run started from one fails at its first job.
-
-# A newer deployment of the same entry supersedes an older one, including one waiting for approval.
-concurrency:
-  group: deploy-${{ inputs.kind }}-${{ inputs.name }}
-  cancel-in-progress: true
-
+# GitHub's bash with pipefail, which a step without `shell` lacks. Jobs
+# run in the flake's directory: workflow-level defaults can't read
+# inputs.
 defaults:
   run:
-    # The content repository's flake: drop it where the flake is at the
-    # root.
-    working-directory: example
-    # GitHub's bash with pipefail, which a step without `shell` lacks.
     shell: bash
 
 env:
@@ -56,6 +55,9 @@ jobs:
   staging:
     name: Deploy to staging
     runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: ${{ inputs.working-directory }}
     timeout-minutes: 60
 
     permissions:
@@ -125,6 +127,7 @@ jobs:
     needs: staging
     uses: ./.github/workflows/test.yaml
     with:
+      working-directory: ${{ inputs.working-directory }}
       env: staging
       entries: ${{ format('[{{"kind":"{0}","name":"{1}"}}]', inputs.kind, inputs.name) }}
       ref: ${{ inputs.ref || github.sha }}
@@ -136,6 +139,9 @@ jobs:
     name: Deploy to live
     needs: test-staging
     runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: ${{ inputs.working-directory }}
     timeout-minutes: 60
 
     permissions:
@@ -158,6 +164,7 @@ jobs:
     needs: live
     uses: ./.github/workflows/test.yaml
     with:
+      working-directory: ${{ inputs.working-directory }}
       env: live
       entries: ${{ format('[{{"kind":"{0}","name":"{1}"}}]', inputs.kind, inputs.name) }}
       ref: ${{ inputs.ref || github.sha }}
