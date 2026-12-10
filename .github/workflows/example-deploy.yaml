@@ -1,6 +1,7 @@
 name: Example deploy
 
-run-name: Example deploy / ${{ inputs.kind }} / ${{ inputs.name }}
+# The title Release passes (Course: Observability 101), or kind and name.
+run-name: Example deploy / ${{ inputs.title || format('{0} / {1}', inputs.kind, inputs.name) }}
 
 # Deploys one entry to staging, then to live once approved: the shared
 # deploy.yaml workflow does the work. Example release starts it for each
@@ -25,6 +26,11 @@ on:
         type: string
       ref:
         description: Commit to deploy (defaults to the tip of main)
+        required: false
+        type: string
+        default: ""
+      title:
+        description: "Run title (Release passes the entry's: Course: Observability 101); default: kind and name"
         required: false
         type: string
         default: ""
