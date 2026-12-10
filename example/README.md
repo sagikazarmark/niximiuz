@@ -43,7 +43,7 @@ Courses follow this layout:
 
 ```
 courses/<course>/
-├── manifest.nix                   title, description
+├── manifest.nix                   title, description, createdAt
 ├── index.md                       course introduction
 ├── static/                        optional, at any level
 ├── templates/                     optional partials, also per lesson
@@ -58,6 +58,9 @@ courses/<course>/
   directory's name with and without its number prefix: `01-welcome` gets
   `name = "01-welcome"` and `slug = "welcome"`. Each needs a
   `description`, which the platform requires.
+- The course needs a `createdAt` (`"2026-12-09"`). A module or lesson
+  without its own inherits its parent's: the platform's lesson pages
+  fail to load without one.
 - A lesson's text lives in numbered pages (`01-overview.md`, ...). On
   iximiuz Labs a module's or lesson's `00-index.md` carries only its
   metadata, so `index.md` is only allowed at the course root, and modules

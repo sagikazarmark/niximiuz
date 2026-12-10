@@ -34,8 +34,10 @@ let
   # Recursive assembler. Cover resolution applies at every level.
   # `label` is the node's path below the course root: for error messages,
   # and its last segment is the node's directory (see courseNodeDefaults).
+  # `createdAt` is the parent's: a module or lesson without its own
+  # inherits it, since the platform's lesson pages fail without one.
   buildNode =
-    outPath: depth: label: node:
+    outPath: depth: label: createdAt: node:
     let
       isRoot = depth == 0;
       indexName = if isRoot then "index.md" else "00-index.md";
@@ -69,7 +71,10 @@ let
 
       # The root's name is the caller's; modules and lessons get defaults.
       nodeManifest =
-        if isRoot then checkedNode.manifest else courseNodeDefaults (baseNameOf label) checkedNode.manifest;
+        if isRoot then
+          checkedNode.manifest
+        else
+          { inherit createdAt; } // courseNodeDefaults (baseNameOf label) checkedNode.manifest;
 
       coverRes = resolveCover nodeManifest;
 
@@ -92,7 +97,10 @@ let
             childPath = "${outPath}/${childName}";
             childLabel = if isRoot then childName else "${label}/${childName}";
           in
-          "mkdir -p ${childPath}\n" + buildNode childPath (depth + 1) childLabel children.${childName}
+          "mkdir -p ${childPath}\n"
+          + buildNode childPath (depth + 1) childLabel (
+            if isRoot then createdAt else nodeManifest.createdAt
+          ) children.${childName}
         ) childNames
       );
     in
@@ -130,6 +138,10 @@ in
   #
   # `kind = "course"` is injected at the root; children supply their own
   # (typically "module" or "lesson").
+  #
+  # The root manifest needs a `createdAt` ("2026-12-10"): modules and
+  # lessons without their own inherit their parent's, since the platform's
+  # lesson pages fail to load without one.
   mkCourse =
     {
       name,
@@ -148,7 +160,14 @@ in
       checkedRootFiles = assertNoReservedNames "mkCourse.rootFiles" [ "content" ] rootFiles;
       rootFileCmds = makeFilesCmds checkedRootFiles "$out";
 
-      contentTree = buildNode "$out/content" 0 "" {
+      createdAt =
+        if builtins.isString (manifest.createdAt or null) && manifest.createdAt != "" then
+          manifest.createdAt
+        else
+          throw "mkCourse ${name}: the course needs a createdAt (e.g. \"2026-12-10\"): its modules and lessons inherit it, and the platform's lesson pages fail to load without one";
+
+      # Forced: a course without modules or lessons would never read it.
+      contentTree = builtins.seq createdAt buildNode "$out/content" 0 "" createdAt {
         manifest = rootManifest;
         inherit
           body
@@ -173,6 +192,7 @@ in
     assert c.kind m "course";
     assert c.nonEmptyString m "name";
     assert c.nonEmptyString m "title";
+    assert c.nonEmptyString m "createdAt";
     assert c.optionalString m "description";
     m;
 }

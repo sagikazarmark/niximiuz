@@ -28,6 +28,7 @@ let
 
   authored = {
     title = "Kubernetes the Hard Way";
+    createdAt = "2026-01-01";
     public = true;
   };
 

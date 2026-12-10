@@ -58,6 +58,7 @@ let
     manifest = {
       name = "int-course";
       title = "Course";
+      createdAt = "2026-01-01";
     };
     children = {
       "01-module" = {
@@ -65,6 +66,8 @@ let
           kind = "module";
           description = "A module.";
           title = "Mod";
+          # Its lessons inherit this one, not the course's.
+          createdAt = "2026-02-01";
         };
         children = {
           "01-lesson" = {
@@ -77,6 +80,13 @@ let
               "01-overview.md" = pkgs.writeText "overview" "# Overview";
             };
           };
+        };
+      };
+      "02-other" = {
+        manifest = {
+          kind = "module";
+          description = "A module.";
+          title = "Mod 2";
         };
       };
     };
@@ -198,6 +208,12 @@ pkgs.runCommand "niximiuz-integration"
       || fail "course: lesson slug should default to its name minus the number"
     [ -f "$course/content/01-module/01-lesson/00-index.md" ] \
       || fail "course: lesson 00-index.md missing"
+    grep -qE '^createdAt: .?2026-01-01.?$' "$course/content/02-other/00-index.md" \
+      || fail "course: a module without createdAt should inherit the course's"
+    grep -qE '^createdAt: .?2026-02-01.?$' "$course/content/01-module/00-index.md" \
+      || fail "course: a module's own createdAt should be kept"
+    grep -qE '^createdAt: .?2026-02-01.?$' "$course/content/01-module/01-lesson/00-index.md" \
+      || fail "course: a lesson without createdAt should inherit its module's"
     [ -f "$course/content/01-module/01-lesson/01-overview.md" ] \
       || fail "course: lesson contentFile missing"
 

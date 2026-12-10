@@ -5,6 +5,7 @@ let
   sampleManifest = {
     name = "khtw";
     title = "Kubernetes the Hard Way";
+    createdAt = "2026-01-01";
   };
 
   validFullManifest = sampleManifest // {
@@ -176,6 +177,15 @@ in
         kind = "lesson";
         title = "L";
       };
+    });
+    expected = false;
+  };
+
+  # The platform's lesson pages fail to load without one.
+  testMkCourseWithoutCreatedAtRejected = {
+    expr = builds (mkCourse {
+      name = "c";
+      manifest = builtins.removeAttrs sampleManifest [ "createdAt" ];
     });
     expected = false;
   };
@@ -363,6 +373,13 @@ in
   testCheckCourseManifestThrowsMissingTitle = {
     expr =
       (builtins.tryEval (checkCourseManifest (builtins.removeAttrs validFullManifest [ "title" ])))
+      .success;
+    expected = false;
+  };
+
+  testCheckCourseManifestThrowsMissingCreatedAt = {
+    expr =
+      (builtins.tryEval (checkCourseManifest (builtins.removeAttrs validFullManifest [ "createdAt" ])))
       .success;
     expected = false;
   };
