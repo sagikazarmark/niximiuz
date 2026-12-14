@@ -26,6 +26,10 @@ let
       _args = args;
       _kind = "rec-course";
     };
+    mkVendor = args: {
+      _args = args;
+      _kind = "rec-vendor";
+    };
   };
 
   # Templates render during evaluation, so the builders run for real
@@ -43,6 +47,7 @@ let
   challengeBuilder = import ../../lib/content/builders/challenge.nix builderDeps;
   trainingBuilder = import ../../lib/content/builders/training.nix builderDeps;
   courseBuilder = import ../../lib/content/builders/course.nix builderDeps;
+  vendorBuilder = import ../../lib/content/builders/vendor.nix builderDeps;
 
   presets = import ../../lib/loaders;
   inherit (builderDeps.content) environment mkEnvironment;
@@ -68,6 +73,7 @@ let
       challenges = challengeBuilder.mkChallenge;
       trainings = trainingBuilder.mkTraining;
       courses = courseBuilder.mkCourse;
+      vendors = vendorBuilder.mkVendor;
     };
     core = recordingCore;
     inherit manifestArgs;
@@ -108,6 +114,8 @@ let
   challenges = collect "challenges" dev;
   trainings = collect "trainings" dev;
   courses = collect "courses" dev;
+  vendors = collect "vendors" dev;
+  vendorsLive = collect "vendors" live;
 in
 {
   # ---------- mkPlaygrounds ----------
@@ -292,5 +300,29 @@ in
   testMkCoursesNodeManifestArgs = {
     expr = courses.simple._args.children."01-first".manifest.description;
     expected = "first lesson on dev";
+  };
+
+  # ---------- mkVendors ----------
+
+  testMkVendorsRendersIndex = {
+    expr = vendors.acme._args.body;
+    expected = "Play on etcd-io-dev (dev).\n";
+  };
+
+  testMkVendorsRendersIndexLive = {
+    expr = vendorsLive.acme._args.body;
+    expected = "Play on etcd-io (live).\n";
+  };
+
+  testMkVendorsRendersSubpages = {
+    expr = vendors.acme._args.pages;
+    expected."getting-started.md" = ''
+      ---
+      kind: page
+      title: Getting started (dev)
+      ---
+
+      [Playground](/playgrounds/etcd-io-dev)
+    '';
   };
 }

@@ -121,23 +121,34 @@ let
       rootFiles = contentNameFile resolved.name;
     };
 
-  # templatePages: the `pages` helper for a source directory. `vars` are
-  # the template variables; `manifest` among them has its cover resolved
-  # to the `__static__/...` string it publishes as.
+  # templatePages: the `pages` helper for a source directory. Templates
+  # see the resolved manifest, including the published kind and cover.
   templatePages =
+    kind: resolved:
     {
       source,
-      partials,
-      functions,
-      vars,
+      env,
+      templateDirs ? [ ],
+      templateFunctions ? { },
+      data ? { },
+      ...
     }:
+    let
+      partials = content.template.partialsFrom templateDirs;
+      vars = {
+        env = content.environment.view env;
+        manifest = templateManifest (resolved // { inherit kind; });
+        inherit data;
+      };
+    in
     {
       has = rel: builtins.pathExists (source + "/${rel}");
       render =
         rel:
         content.template.renderFile {
           dir = source;
-          inherit partials functions vars;
+          functions = templateFunctions;
+          inherit partials vars;
         } (source + "/${rel}");
     };
 
@@ -212,16 +223,7 @@ let
           ;
       };
 
-      pages = templatePages {
-        inherit source;
-        partials = content.template.partialsFrom templateDirs;
-        functions = templateFunctions;
-        vars = {
-          env = content.environment.view env;
-          manifest = templateManifest (resolved // { inherit kind; });
-          inherit data;
-        };
-      };
+      pages = templatePages kind resolved args;
     in
     withContent resolved source (
       coreBuilder (
@@ -262,6 +264,7 @@ in
     mkBuilder
     resolve
     templateManifest
+    templatePages
     withContent
     ;
 }

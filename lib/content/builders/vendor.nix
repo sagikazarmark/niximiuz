@@ -1,7 +1,5 @@
-# Vendor content builder. Vendor pages are multi-page Markdown directories:
-# every top-level .md file is copied as a page, and __static__/ is copied as
-# the vendor static directory. Pages are copied as written, not rendered
-# as templates.
+# Render every top-level Markdown page. Only index.md gets its
+# frontmatter from the manifest; subpages carry their own.
 {
   core,
   content,
@@ -10,20 +8,14 @@
 let
   common = import ./common.nix { inherit core content pkgs; };
 
-  markdownFilesFrom =
+  subpageNames =
     dir:
     let
       entries = builtins.readDir dir;
-      names = builtins.filter (
-        name: entries.${name} == "regular" && builtins.match ".*\\.md" name != null
-      ) (builtins.attrNames entries);
     in
-    builtins.listToAttrs (
-      map (name: {
-        inherit name;
-        value = dir + "/${name}";
-      }) names
-    );
+    builtins.filter (
+      name: name != "index.md" && entries.${name} == "regular" && pkgs.lib.hasSuffix ".md" name
+    ) (builtins.attrNames entries);
 
   autoStyle =
     manifest: source:
@@ -67,10 +59,11 @@ in
         manifest = manifest // autoStyle manifest source;
       };
 
-      sourceBody = if source != null then builtins.readFile (source + "/index.md") else body;
+      inherit (common.templatePages "page" resolved args) render;
+      sourceBody = if source != null then render "index.md" else body;
       sourcePages =
         if source != null then
-          builtins.removeAttrs (markdownFilesFrom source) [ "index.md" ]
+          pkgs.lib.genAttrs (subpageNames source) render
         else if pages == null then
           { }
         else
