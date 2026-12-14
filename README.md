@@ -540,6 +540,10 @@ string processing: no build step, no import-from-derivation, and it works
 under read-only evaluation (`nix-instantiate --eval`). Mistakes fail
 evaluation with the file and the offending markup in the message.
 
+For vendors, every top-level `.md` file is a template. `index.md` gets
+its frontmatter from `manifest.nix`. Other pages supply their own
+frontmatter, which can also use template expressions.
+
 ### Data: `@path@`
 
 ```markdown
