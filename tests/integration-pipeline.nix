@@ -1,75 +1,111 @@
 # Exercise discovery, entry isolation and publication through the real
 # pipeline. Stub just the external bake library, not the content builders.
-{ pkgs }:
+{
+  pkgs,
+  nixpkgs,
+  system,
+  mkFlake,
+}:
 let
   root = ./fixtures/pipeline;
   flake = import ../lib/flake { inherit pkgs; };
-  pipeline =
-    overrides:
-    (import ../.).mkContentPipeline (
+  inherit (import ../.) mkContentPipeline mkBakePipeline mkBakeOverlay;
+  vars = {
+    imageName = "etcd";
+    prefix = "shared";
+  };
+  bakeLib = {
+    mkScope =
       {
-        inherit root pkgs;
-        registry = "example.org";
-        bake = {
-          mkScope =
-            {
-              modules,
-              moduleArgs,
-              lib,
-            }:
-            {
-              modules = builtins.mapAttrs (
-                _: file:
-                import file (
-                  moduleArgs
-                  // {
-                    lib = pkgs.lib.fix (final: lib final { });
-                  }
-                )
-              ) modules;
-            };
-          mkBakeFile = module: pkgs.writeText "bake.json" (builtins.toJSON module);
-        };
-        vars = {
-          imageName = "etcd";
-          prefix = "shared";
-        };
-        extraBakeModuleArgs.prefix = "test";
-        extraBakeLibExtensions = _final: _prev: { targetName = prefix: name: "${prefix}-${name}"; };
-        contentOverlay = final: prev: {
-          lib = prev.lib // {
-            examplePlayground = "etcd-io";
-            label = name: "${name}-${prev.env.id}";
-          };
-          manifestArgs = prev.manifestArgs // {
-            repoLabel = final.lib.label prev.name;
-          };
-          data = {
-            entry = "${prev.kind}/${baseNameOf prev.entryPath}";
-            label = final.manifestArgs.repoLabel;
-          };
-          mkPlayground =
-            args:
-            prev.mkPlayground (
-              args
-              // {
-                postResolve = env: resolved: resolved // { base = "base-${env.id}"; };
-              }
-            );
-          mkGuide =
-            args:
-            prev.mkTutorial (
-              args
-              // {
-                manifest = args.manifest // {
-                  public = true;
-                };
-              }
-            );
-        };
+        modules,
+        moduleArgs,
+        lib,
+      }:
+      {
+        modules = builtins.mapAttrs (
+          _: file: import file (moduleArgs // { lib = pkgs.lib.fix (final: lib final { }); })
+        ) modules;
+      };
+    mkBakeFile = module: pkgs.writeText "bake.json" (builtins.toJSON module);
+  };
+  bakeOptions = {
+    registry = "example.org";
+    extraBakeModuleArgs.prefix = "test";
+    extraBakeLibExtensions = _final: _prev: { targetName = prefix: name: "${prefix}-${name}"; };
+  };
+  bakePipeline =
+    overrides:
+    mkBakePipeline (
+      bakeOptions
+      // {
+        inherit root pkgs vars;
+        bake = bakeLib;
       }
       // overrides
     );
+  images = bakePipeline { };
+  contentOverlay = final: prev: {
+    lib = prev.lib // {
+      examplePlayground = "etcd-io";
+      label = name: "${name}-${prev.env.id}";
+    };
+    manifestArgs = prev.manifestArgs // {
+      repoLabel = final.lib.label prev.name;
+    };
+    data = {
+      entry = "${prev.kind}/${baseNameOf prev.entryPath}";
+      label = final.manifestArgs.repoLabel;
+    };
+    mkPlayground =
+      args:
+      prev.mkPlayground (
+        args
+        // {
+          postResolve = env: resolved: resolved // { base = "base-${env.id}"; };
+        }
+      );
+    mkGuide =
+      args:
+      prev.mkTutorial (
+        args
+        // {
+          manifest = args.manifest // {
+            public = true;
+          };
+        }
+      );
+  };
+  pipeline =
+    overrides:
+    mkContentPipeline (
+      overrides
+      // {
+        inherit root pkgs vars;
+        contentOverlay = pkgs.lib.composeExtensions (mkBakeOverlay images) (
+          overrides.contentOverlay or contentOverlay
+        );
+      }
+    );
+  packagesFor =
+    options:
+    (mkFlake (
+      {
+        inherit
+          root
+          nixpkgs
+          vars
+          contentOverlay
+          ;
+        systems = [ system ];
+      }
+      // options
+    )).packages.${system};
+  contentOnly = packagesFor { };
+  combined = packagesFor {
+    bake = bakeOptions // {
+      lib = bakeLib;
+    };
+  };
   explicit = pipeline { };
   mixed = pipeline { tutorialsDir = ./fixtures/content/tutorials; };
   implicit = pipeline {
@@ -103,13 +139,27 @@ let
         );
     };
   };
-  imagesOnly = pipeline {
-    playgroundsDir = root + "/missing";
+  imagesOnly = bakePipeline {
+    root = root + "/tutorials";
     extraImageRoots = [ (root + "/playgrounds") ];
+  };
+  # A same-name entry can consume another directory's module without
+  # publishing its build file. The user overlay sees both scopes.
+  consumer = packagesFor {
+    playgroundsDir = ./fixtures/content/playgrounds;
+    bake = bakeOptions // {
+      lib = bakeLib;
+      extraImageRoots = [ (root + "/playgrounds") ];
+    };
+    contentOverlay = _final: prev: {
+      rootFiles = prev.rootFiles // {
+        refs = pkgs.writeText "refs" "${prev.vars.prefix}:${prev.images.main}:${prev.manifestArgs.bakeScope.modules.etcd.targets.main}";
+      };
+    };
   };
   invalidRoot =
     dir:
-    !(builtins.tryEval (pipeline {
+    !(builtins.tryEval (bakePipeline {
       extraImageRoots = [ dir ];
     })).success;
   # Live names are distinct, but both entries would push to the same
@@ -140,8 +190,11 @@ let
 in
 assert invalidRoot (root + "/missing");
 assert invalidRoot (root + "/playgrounds/etcd/bake.nix");
-assert imagesOnly.playgrounds == { };
-assert builtins.attrNames imagesOnly.bakeModules == [ "etcd" ];
+assert builtins.attrNames imagesOnly.packages == [ "bake-etcd" ];
+assert !(contentOnly ? bake-etcd);
+assert contentOnly.tutorial-generated-live.drvPath == generated.drvPath;
+assert combined.playground-etcd-live.drvPath == explicit.playgrounds.etcd.live.drvPath;
+assert combined.bake-etcd.drvPath == imagesOnly.packages.bake-etcd.drvPath;
 assert !(builtins.tryEval (flake.mkNameCheck collision)).success;
 assert (builtins.tryEval (flake.mkNameCheck explicit)).success;
 assert
@@ -179,6 +232,8 @@ assert generated.contentSource == root + "/tutorials/generated";
 pkgs.runCommand "niximiuz-integration-pipeline"
   {
     inherit generated playground fingerprints;
+    bakeFile = imagesOnly.packages.bake-etcd;
+    external = consumer.playground-etcd-live;
     changed = flake.mkFingerprints { tutorials.lb = changedSource.tutorials.lb; };
     course = implicit.courses.scoped.staging;
     tutorial = preview.tutorials.lb;
@@ -194,6 +249,9 @@ pkgs.runCommand "niximiuz-integration-pipeline"
     test "$(cat "$playground/note")" = 'keep me'
     test "$(cat "$playground/content/__static__/instructions.txt")" = 'Start etcd'
     jq -e '.targets.main == "test-etcd"' "$playground/docker-bake.json"
+    cmp "$playground/docker-bake.json" "$bakeFile"
+    test ! -e "$external/docker-bake.json"
+    test "$(cat "$external/refs")" = shared:test-etcd:test-etcd
     grep -q 'name: test-etcd$' "$playground/content/manifest.yaml"
     grep -Fq '[STAGING] Course scoped-staging' "$course/content/index.md"
     grep -q '^description: scoped-staging lesson-staging$' "$course/content/01-intro/00-index.md"

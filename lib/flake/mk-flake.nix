@@ -1,8 +1,8 @@
 # mkFlake: the flake outputs of a content repository that follows the
 # standard layout, for every system:
 #
-#   packages.<system>        <kind>-<entry>-<environment> and bake-<module>
-#                            (mkPackages), and niximiuz, the command line
+#   packages.<system>        <kind>-<entry>-<environment>, optional
+#                            bake-<module>, and niximiuz, the command line
 #                            of the niximiuz this flake locks (for CI:
 #                            `nix build .#niximiuz`)
 #   legacyPackages.<system>  preview { id; } and workspace { id; }
@@ -12,13 +12,20 @@
 #   checks.<system>          every package and published name uniqueness
 #   devShells.<system>       default: the tools the recipes use (tools.nix)
 #
-# Takes `nixpkgs` (the flake), optional `systems`, and every other
+# Takes `nixpkgs` (the flake), optional `systems` and `bake`, and every other
 # argument of mkContentPipeline but `pkgs`. A repository that needs more
 # (arguments that depend on pkgs, other outputs) merges its own outputs
 # into the result, or composes mkContentPipeline itself.
-{ mkContentPipeline, overlay }:
+{
+  mkContentPipeline,
+  mkBakePipeline,
+  mkBakeOverlay,
+  overlay,
+}:
 {
   nixpkgs,
+  bake ? null,
+  contentOverlay ? _final: _prev: { },
   systems ? [
     "x86_64-linux"
     "aarch64-linux"
@@ -33,6 +40,8 @@ let
   pipelineArgs = removeAttrs args [
     "nixpkgs"
     "systems"
+    "bake"
+    "contentOverlay"
   ];
 
   forSystem =
@@ -41,10 +50,38 @@ let
       pkgs = nixpkgs.legacyPackages.${system};
       tools = pkgs.extend overlay;
       flake = import ./. { inherit pkgs; };
-      content = mkContentPipeline (pipelineArgs // { inherit pkgs; });
-      packages = flake.mkPackages content // {
-        inherit (tools) niximiuz;
-      };
+      images = mkBakePipeline (
+        lib.filterAttrs (
+          key: _:
+          builtins.elem key [
+            "root"
+            "playgroundsDir"
+            "vars"
+          ]
+        ) pipelineArgs
+        // removeAttrs bake [ "lib" ]
+        // {
+          inherit pkgs;
+          bake = bake.lib;
+        }
+      );
+      content = mkContentPipeline (
+        pipelineArgs
+        // {
+          inherit pkgs;
+          contentOverlay =
+            if bake == null then
+              contentOverlay
+            else
+              lib.composeExtensions (mkBakeOverlay images) contentOverlay;
+        }
+      );
+      packages =
+        flake.mkPackages content
+        // lib.optionalAttrs (bake != null) images.packages
+        // {
+          inherit (tools) niximiuz;
+        };
     in
     {
       inherit packages;

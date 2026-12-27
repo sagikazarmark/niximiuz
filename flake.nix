@@ -86,16 +86,12 @@
         # attrset of helpers; no `pkgs` at this layer.
         loaders = import ./lib/loaders;
 
-        # Flake helpers: project the nested content-pipeline output
-        # into the flat namespace `packages.<system>.*` requires, wrap
-        # raw bake-file paths into derivations, etc.
+        # Flake helpers: project nested content into `packages.<system>.*`.
         flake = { pkgs }: import ./lib/flake { inherit pkgs; };
       };
 
-      # Top-level entrypoint: composes core + content + loaders with
-      # iximiuz-standard repo conventions. Call with
-      # `mkContentPipeline { pkgs; bake; root; registry; ... }`.
-      inherit (import ./.) mkContentPipeline;
+      # Use either pipeline alone or compose them with mkBakeOverlay.
+      inherit (import ./.) mkContentPipeline mkBakePipeline mkBakeOverlay;
 
       # Shorthand for the 90% path: flatten an `mkContentPipeline` output
       # into `packages.<system>.*`. Equivalent to
@@ -119,10 +115,10 @@
 
       # A content repository's whole flake: packages, previews and
       # workspaces, fingerprints, checks and a dev shell, for every
-      # system. Takes `nixpkgs`, optional `systems` and mkContentPipeline's
+      # system. Takes `nixpkgs`, optional `systems` and `bake`, and mkContentPipeline's
       # arguments (without `pkgs`). See lib/flake/mk-flake.nix.
       mkFlake = import ./lib/flake/mk-flake.nix {
-        inherit (import ./.) mkContentPipeline;
+        inherit (import ./.) mkContentPipeline mkBakePipeline mkBakeOverlay;
         overlay = self.overlays.default;
       };
 
@@ -197,7 +193,10 @@
             core = self.lib.core { inherit pkgs; };
           };
 
-          integration-pipeline = import ./tests/integration-pipeline.nix { inherit pkgs; };
+          integration-pipeline = import ./tests/integration-pipeline.nix {
+            inherit pkgs nixpkgs system;
+            inherit (self) mkFlake;
+          };
         }
       );
     };

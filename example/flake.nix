@@ -27,8 +27,10 @@
     }:
     niximiuz.mkFlake {
       inherit nixpkgs;
-      bake = bake.lib;
       root = ./.;
-      registry = "ghcr.io/sagikazarmark/niximiuz/examples";
+      bake = {
+        lib = bake.lib;
+        registry = "ghcr.io/sagikazarmark/niximiuz/examples";
+      };
     };
 }

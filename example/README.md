@@ -1,6 +1,6 @@
 # niximiuz example
 
-A minimal content repository demonstrating `mkContentPipeline`. It includes a playground, two tutorials, a challenge,
+A minimal content repository demonstrating `mkFlake` with optional Bake integration enabled. It includes a playground, two tutorials, a challenge,
 and two courses demonstrating flat lessons and lessons grouped into modules.
 
 ## Layout
@@ -34,8 +34,8 @@ nix flake show                                          # list everything
 nix flake check                                         # build every content derivation
 nix build .#tutorial-niximiuz-example-live               # implicit builder
 nix build .#tutorial-niximiuz-generated-example-live     # explicit builder
-nix build .#playground-hello-live                       # single entry
-nix build .#bake-hello                                  # bake file for an image
+nix build .#playground-niximiuz-example-live           # single entry
+nix build .#bake-niximiuz-example                      # bake file for an image
 nix build .#course-niximiuz-simple-example-live         # flat course
 nix build .#course-niximiuz-modular-example-staging     # modular course
 ```

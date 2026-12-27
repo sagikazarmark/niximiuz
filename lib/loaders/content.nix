@@ -18,10 +18,8 @@ let
     existingGlobals ++ perEntry;
 
   # mkManifestArgs: build the function that feeds arguments into every
-  # entry's `manifest.nix`. Returns a generic set (name, env, pkgs, lib);
-  # when a `bakeScope` is supplied, additionally injects the per-name
-  # bake-module targets and exposes `bakeScope` itself. `env` is an
-  # environment (content.mkEnvironment); manifests see `viewEnv env`
+  # entry's `manifest.nix`. Returns a generic set (name, env, pkgs, lib).
+  # `env` is an environment (content.mkEnvironment); manifests see `viewEnv env`
   # (content.environment.view: { id, isLive }), while `libFor` and
   # `extras` get the environment itself. Consumers layer additional fields via `extras name path env`;
   # `libFor` computes the helper namespace separately so helper injection
@@ -30,7 +28,6 @@ let
     {
       pkgs,
       viewEnv,
-      bakeScope ? null,
       libFor ?
         _name: _path: _env:
         { },
@@ -44,33 +41,7 @@ let
       env = viewEnv env;
       lib = libFor name path env;
     }
-    // (
-      if bakeScope != null then
-        {
-          images = bakeScope.modules.${name}.targets or { };
-          inherit bakeScope;
-        }
-      else
-        { }
-    )
     // (extras name path env);
-
-  # mkEntryData: factory for the per-entry `@data.bake.*@` data fn. Merges
-  # the caller-supplied `bakeConfigData` (static across entries) with a
-  # sibling `vars.nix` when present. Entries without a `vars.nix` just
-  # get `bakeConfigData`; callers that want a fallback (e.g. from
-  # bakeScope module `passthru.vars`) wrap this helper or write their
-  # own fn, the library stays agnostic of scope shape.
-  mkEntryData =
-    { bakeConfigData }:
-    name: path:
-    let
-      varsPath = path + "/vars.nix";
-      siblingVars = if builtins.pathExists varsPath then import varsPath else { };
-    in
-    {
-      bake = bakeConfigData // siblingVars;
-    };
 
   discover =
     hasMarker: core: baseDir:
@@ -172,7 +143,6 @@ in
   inherit
     mkTemplateDirs
     mkManifestArgs
-    mkEntryData
     discoverManifests
     discoverContent
     mkEntryLoaders

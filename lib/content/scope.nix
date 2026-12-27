@@ -28,7 +28,7 @@ let
       // options
       // {
         useNameFile = true;
-        rootFiles = derivation.mergeRootFiles (toString file) (options.rootFiles or null) rootFiles;
+        rootFiles = derivation.mergeRootFiles (toString file) (options.rootFiles or null) final.rootFiles;
       }
     )
     // {
@@ -45,7 +45,7 @@ let
     let
       packages = pkgs // final.manifestArgs // final;
       prev = args // {
-        inherit kind data;
+        inherit kind data rootFiles;
         entryPath = path;
         lib = lib // (args.lib or { });
         manifestArgs = args // {

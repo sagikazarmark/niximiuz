@@ -28,6 +28,11 @@ let
     in
     if builtins.pathExists varsPath then import varsPath else { };
 
+  # Opt-in template data for @data.bake.*@. A sibling vars.nix wins.
+  mkEntryData =
+    { bakeConfigData }:
+    _name: path: { bake = bakeConfigData // loadVars (path + "/bake.nix"); };
+
   # mkScope: build a bake scope with sibling vars.nix overrides applied.
   #
   # Thin wrapper over `bake.mkScope` that, after building the base scope,
@@ -67,6 +72,7 @@ in
   inherit
     discoverBakeModules
     loadVars
+    mkEntryData
     mkScope
     collectBakeFiles
     ;
