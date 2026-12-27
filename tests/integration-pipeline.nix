@@ -61,6 +61,12 @@ let
       mkGuide = args: (prev.mkTutorial args) // { contentKind = "course"; };
     };
   };
+  incomplete = pipeline {
+    contentOverlay = _final: prev: {
+      mkGuide = args: builtins.removeAttrs (prev.mkTutorial args) [ "contentTitle" ];
+      mkPlayground = args: builtins.removeAttrs (prev.mkPlayground args) [ "manifest" ];
+    };
+  };
 in
 assert !(builtins.tryEval (flake.mkNameCheck collision)).success;
 assert (builtins.tryEval (flake.mkNameCheck explicit)).success;
@@ -79,8 +85,13 @@ assert
     }
   )).success;
 assert !(builtins.tryEval wrongKind.tutorials.generated.live.contentName).success;
+assert !(builtins.tryEval incomplete.tutorials.generated.live.contentName).success;
+assert !(builtins.tryEval incomplete.playgrounds.etcd.live.contentName).success;
 assert wrongKind.tutorials.lb.live.drvPath == explicit.tutorials.lb.live.drvPath;
+# The same pages, but fingerprints track each entry's own directory.
 assert explicit.tutorials.lb.staging.drvPath == mixed.tutorials.lb.staging.drvPath;
+assert explicit.tutorials.lb.staging.contentSource == root + "/tutorials/lb";
+assert mixed.tutorials.lb.staging.contentSource == ./fixtures/content/tutorials/lb;
 assert workspace.tutorials.lb.contentName == "lb-tutorial-mark";
 assert playground.manifest.name == "etcd-io-pr-6";
 assert playground.manifest.base == "base-pr-6";

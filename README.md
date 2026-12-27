@@ -399,7 +399,10 @@ run that version's command line.
 ## Pick the right layer
 
 - **Full preset**: use `mkContentPipeline`. Repo conventions baked in.
-- **Custom repo layout**: compose `lib.loaders` + `lib.content` + `lib.core` yourself. See `default.nix` for the reference composition.
+- **Custom repo layout**: `lib.loaders.content.mkEntryLoaders` gives you
+  one loader per kind. Apply it to a directory to get `{ <entry> = env: drv; }`,
+  or use `mkCollectors` with the same options for `dir: env: { <entry> = drv; }`.
+  See `default.nix` for how the pipeline uses the entry-first form.
 - **Custom content shape**: `lib.content` is the most repo-neutral.
   Environments + templates + builders, no directory assumptions. Usable from
   non-standard layouts or even programmatic manifest sources.

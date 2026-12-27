@@ -85,61 +85,11 @@ let
     name: path: hasManifest name path || builtins.pathExists (path + "/default.nix")
   );
 
-  # A default.nix is a package function. Its dependencies include the
-  # entry's manifest arguments and the builder bound to this directory
-  # and environment. Nested callPackage calls see the same scope.
-  callEntry =
-    {
-      kind,
-      path,
-      args,
-      build,
-      contentOverlay,
-    }:
-    let
-      pkgs = args.pkgs or (throw "${toString path}/default.nix: manifestArgs must provide pkgs");
-      inherit (pkgs) lib;
-      singular = lib.removeSuffix "s" kind;
-      builder = "mk${lib.toUpper (builtins.substring 0 1 singular)}${builtins.substring 1 (-1) singular}";
-      scope = lib.fix (
-        final:
-        let
-          prev =
-            pkgs
-            // args
-            // {
-              lib = lib // (args.lib or { });
-              manifestArgs = args;
-              # Keep the discovered directory for fingerprinting even if
-              # the entry supplies its own body instead of a source tree.
-              ${builder} = options: build (options // { entryDir = path; });
-              callPackage = lib.callPackageWith final;
-            };
-        in
-        prev // contentOverlay final prev
-      );
-      drv = scope.callPackage (path + "/default.nix") { };
-    in
-    if
-      !lib.isDerivation drv
-      || (drv.contentKind or null) != singular
-      || !(drv ? contentBaseName && drv ? contentName && drv ? contentTitle && drv ? contentSource)
-      || (singular == "playground" && !(drv ? manifest))
-    then
-      throw "${toString path}/default.nix: expected a ${singular} derivation from ${builder}"
-    else
-      drv;
+  callEntry = import ../content/scope.nix;
 
-  # mkCollectors: compose a set of flavor builders into repo-walking
-  # loaders. Given a `perKind` map of flavor builders (each takes
-  # `{ name, env, manifest, source, templateDirs, templateFunctions, data,
-  # rootFiles, nodeManifestArgs }` and returns the entry built for `env`),
-  # produces the same keys as
-  # `baseDir -> env -> { <entry> = <drv>; ... }` functions.
-  #
-  # A manifest.nix is shorthand for calling the scoped builder with
-  # source = ./. and the imported manifest. A default.nix takes precedence.
-  mkCollectors =
+  # For each kind, discover once and return { <entry> = env: drv; }.
+  # The entry point and directory defaults are shared by all environments.
+  mkEntryLoaders =
     {
       perKind,
       core,
@@ -151,53 +101,65 @@ let
       contentOverlay ? _final: _prev: { },
     }:
     builtins.mapAttrs (
-      kind: flavorBuilder: baseDir: env:
+      collection: flavorBuilder: baseDir:
       builtins.mapAttrs (
         name: path:
         let
+          explicit = builtins.pathExists (path + "/default.nix");
+          rootFiles = extraRootFiles name path;
+          defaults = {
+            templateDirs = templateDirs path;
+            data = data name path;
+          };
+        in
+        env:
+        let
           args = manifestArgs name path env;
-          generated = extraRootFiles name path;
           build =
             options:
             flavorBuilder (
-              {
-                templateDirs = templateDirs path;
+              defaults
+              // {
                 templateFunctions = templateFunctions env;
-                data = data name path;
                 nodeManifestArgs = args;
               }
               // options
               // {
                 inherit name env;
-                rootFiles =
-                  if (options.rootFiles or null) == null then
-                    generated
-                  else if generated == { } then
-                    options.rootFiles
-                  else if !builtins.isAttrs options.rootFiles || (options.rootFiles.type or null) == "derivation" then
-                    throw "${kind} ${name}: generated files require an attrset of rootFiles"
-                  else
-                    options.rootFiles // generated;
               }
             );
         in
-        if builtins.pathExists (path + "/default.nix") then
+        if explicit then
           callEntry {
             inherit
-              kind
+              collection
               path
               args
               build
+              rootFiles
               contentOverlay
               ;
           }
         else
           build {
+            inherit rootFiles;
             manifest = import (path + "/manifest.nix") args;
             source = path;
           }
       ) (discoverContent core baseDir)
     ) perKind;
+
+  # Environment-first projection for callers collecting a whole directory:
+  # <kind> = baseDir: env: { <entry> = drv; }.
+  mkCollectors =
+    options:
+    builtins.mapAttrs (
+      _: load: baseDir:
+      let
+        entries = load baseDir;
+      in
+      env: builtins.mapAttrs (_: build: build env) entries
+    ) (mkEntryLoaders options);
 in
 {
   inherit
@@ -206,6 +168,7 @@ in
     mkEntryData
     discoverManifests
     discoverContent
+    mkEntryLoaders
     mkCollectors
     ;
 }

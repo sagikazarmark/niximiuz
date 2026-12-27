@@ -180,34 +180,17 @@
 
       # ---------- content ----------
 
-      kinds = {
-        playground = {
-          dir = playgroundsDir;
-          build = content.mkPlayground;
-        };
-        tutorial = {
-          dir = tutorialsDir;
-          build = content.mkTutorial;
-        };
-        challenge = {
-          dir = challengesDir;
-          build = content.mkChallenge;
-        };
-        training = {
-          dir = trainingsDir;
-          build = content.mkTraining;
-        };
-        course = {
-          dir = coursesDir;
-          build = content.mkCourse;
-        };
-        vendor = {
-          dir = vendorsDir;
-          build = content.mkVendor;
-        };
+      kinds = import ./lib/content/kinds.nix { inherit lib; };
+      dirs = {
+        playground = playgroundsDir;
+        tutorial = tutorialsDir;
+        challenge = challengesDir;
+        training = trainingsDir;
+        course = coursesDir;
+        vendor = vendorsDir;
       };
 
-      pluralKinds = map (k: "${k}s") (builtins.attrNames kinds);
+      pluralKinds = map (k: "${k}s") kinds.names;
 
       unknownPostResolve = builtins.filter (k: !(builtins.elem k pluralKinds)) (
         builtins.attrNames extraPostResolve
@@ -215,13 +198,16 @@
 
       # A kind's builder with its extraPostResolve hook, if any.
       buildWithHook =
-        kind: k:
+        kind:
+        let
+          build = content.${kinds.builderName kind};
+        in
         if unknownPostResolve != [ ] then
           throw "mkContentPipeline: extraPostResolve has no kind ${lib.concatStringsSep ", " unknownPostResolve} (have: ${lib.concatStringsSep ", " pluralKinds})"
         else if extraPostResolve ? "${kind}s" then
-          args: k.build (args // { postResolve = extraPostResolve."${kind}s"; })
+          args: build (args // { postResolve = extraPostResolve."${kind}s"; })
         else
-          k.build;
+          build;
 
       # Manifest helper surface. Mirrors nix-docker-bake's split between
       # plain args and a separately-extensible `lib` namespace so repos can
@@ -245,8 +231,8 @@
         extras = extraManifestArgs;
       };
 
-      collectors = loaders.content.mkCollectors {
-        perKind = builtins.mapAttrs buildWithHook kinds;
+      entryLoaders = loaders.content.mkEntryLoaders {
+        perKind = lib.genAttrs kinds.names buildWithHook;
         inherit core manifestArgs contentOverlay;
         templateDirs = loaders.content.mkTemplateDirs { globals = [ templatesDir ]; };
         data = data { inherit bakeScope; };
@@ -258,16 +244,10 @@
             { };
       };
 
-      forEnvironment =
-        e: lib.mapAttrs' (kind: k: lib.nameValuePair "${kind}s" (collectors.${kind} k.dir e)) kinds;
-      builtByEnvironment = builtins.mapAttrs (_: forEnvironment) namedEnvironments;
-
-      # { <entry> = { <environment> = drv; }; } for one kind.
-      byEntry =
-        kind:
-        builtins.mapAttrs (
-          entry: _: builtins.mapAttrs (_: built: built."${kind}s".${entry}) builtByEnvironment
-        ) builtByEnvironment.live."${kind}s";
+      # Both projections start from the same <kind>s.<entry> = env: drv.
+      entries = lib.mapAttrs' (kind: load: lib.nameValuePair "${kind}s" (load dirs.${kind})) entryLoaders;
+      mapEntries = f: builtins.mapAttrs (_kind: byName: builtins.mapAttrs (_name: f) byName) entries;
+      forEnvironment = e: mapEntries (build: build e);
     in
     {
       bakeModules = modules;
@@ -285,13 +265,7 @@
       # private working copy, such as one person's. Access is as authored,
       # owner-only by default, as on staging.
       workspace = args: forEnvironment (mkOnDemand "workspace" null args);
-
-      # Named environments, nested: `<kind>s.<entry>.<environment>`.
-      playgrounds = byEntry "playground";
-      tutorials = byEntry "tutorial";
-      challenges = byEntry "challenge";
-      trainings = byEntry "training";
-      courses = byEntry "course";
-      vendors = byEntry "vendor";
-    };
+    }
+    # Named environments, nested: `<kind>s.<entry>.<environment>`.
+    // mapEntries (build: builtins.mapAttrs (_: build) namedEnvironments);
 }

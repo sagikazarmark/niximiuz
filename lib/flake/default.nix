@@ -45,14 +45,7 @@ let
       builtins.attrNames built
     );
 
-  contentKinds = [
-    "playgrounds"
-    "tutorials"
-    "challenges"
-    "trainings"
-    "courses"
-    "vendors"
-  ];
+  contentKinds = (import ../content/kinds.nix { inherit lib; }).names;
 
   # mkPackages: project an `mkContentPipeline` output into the flat
   # attrset `packages.<system>` wants: `<kind>-<entry>-<environment>` for
@@ -61,9 +54,7 @@ let
   # files wrapped into symlink derivations.
   mkPackages =
     content:
-    builtins.foldl' (
-      acc: kind: acc // flatten (lib.removeSuffix "s" kind) (content.${kind} or { })
-    ) { } contentKinds
+    builtins.foldl' (acc: kind: acc // flatten kind (content."${kind}s" or { })) { } contentKinds
     // wrapPaths (prefixed "bake" (content.bakeFiles or { }));
 
   # mkEntries: every entry, as a list of `{ kind; name; }` (kind
@@ -72,11 +63,7 @@ let
   mkEntries =
     content:
     builtins.concatMap (
-      kind:
-      map (name: {
-        kind = lib.removeSuffix "s" kind;
-        inherit name;
-      }) (builtins.attrNames (content.${kind} or { }))
+      kind: map (name: { inherit kind name; }) (builtins.attrNames (content."${kind}s" or { }))
     ) contentKinds;
 
   # Only the flake check compares entries. Use actual published names
@@ -116,21 +103,15 @@ let
   mkFingerprints =
     content:
     let
-      entries = builtins.concatMap (
-        kind:
-        lib.mapAttrsToList (entry: byEnvironment: {
-          key = "${lib.removeSuffix "s" kind}/${entry}";
-          inherit byEnvironment;
-        }) (content.${kind} or { })
-      ) contentKinds;
-
       # One `<key>\t<content sha256>\t<source sha256>` line per entry. The
       # content hash covers each environment's name and output, in name
       # order; the source hash, the source directory every environment
       # shares.
       entryLine =
-        { key, byEnvironment }:
+        { kind, name }:
         let
+          key = "${kind}/${name}";
+          byEnvironment = content."${kind}s".${name};
           parts = lib.mapAttrsToList (
             environment: drv: ''printf '%s %s\n' ${lib.escapeShellArg environment} "$(hash_path ${drv})"''
           ) byEnvironment;
@@ -155,7 +136,7 @@ let
       }
 
       {
-        ${lib.concatMapStrings entryLine entries}
+        ${lib.concatMapStrings entryLine (mkEntries content)}
       } | jq -Rn '[inputs | split("\t") | {key: .[0], value: {content: .[1], source: .[2]}}] | from_entries' > $out
     '';
 in
