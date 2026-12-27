@@ -81,7 +81,7 @@
           };
 
         # Loaders: storage-convention readers. Walk repositories in the
-        # iximiuz-standard shape (manifest.nix / bake.nix / vars.nix
+        # iximiuz-standard shape (manifest.nix or default.nix / bake.nix / vars.nix
         # sidecars) and feed entries into the content builders. Pure
         # attrset of helpers; no `pkgs` at this layer.
         loaders = import ./lib/loaders;
@@ -196,6 +196,8 @@
             inherit pkgs;
             core = self.lib.core { inherit pkgs; };
           };
+
+          integration-pipeline = import ./tests/integration-pipeline.nix { inherit pkgs; };
         }
       );
     };

@@ -74,6 +74,8 @@
       extraManifestArgs ?
         _name: _path: _env:
         { },
+      # Extend the per-entry callPackage scope of explicit default.nix files.
+      contentOverlay ? _final: _prev: { },
 
       # Per-kind post-resolve hooks, keyed by plural kind
       # ({ playgrounds = env: resolved: resolved; courses = ...; }, `env`
@@ -236,8 +238,6 @@
         else
           k.build;
 
-      entryPaths = builtins.mapAttrs (_: k: loaders.content.discoverManifests core k.dir) kinds;
-
       # Manifest helper surface. Mirrors nix-docker-bake's split between
       # plain args and a separately-extensible `lib` namespace so repos can
       # add manifest helpers without routing them through `extraManifestArgs`.
@@ -263,16 +263,6 @@
         extras = extraManifestArgs;
       };
 
-      # The authored name of every entry: { <kind> = { <entry> = name; }; },
-      # read from the live manifests. Defaults to the directory name.
-      names = builtins.mapAttrs (
-        _kind:
-        builtins.mapAttrs (
-          entry: path:
-          (import (path + "/manifest.nix") (manifestArgs entry path namedEnvironments.live)).name or entry
-        )
-      ) entryPaths;
-
       templateFunctions = e: {
         # `{% nameOf "playground" "foo" %}`
         nameOf = {
@@ -286,7 +276,12 @@
 
       collectors = loaders.content.mkCollectors {
         perKind = builtins.mapAttrs buildWithHook kinds;
-        inherit core manifestArgs templateFunctions;
+        inherit
+          core
+          manifestArgs
+          templateFunctions
+          contentOverlay
+          ;
         templateDirs = loaders.content.mkTemplateDirs { globals = [ templatesDir ]; };
         data = data { inherit bakeScope; };
         extraRootFiles =
@@ -297,28 +292,30 @@
             { };
       };
 
-      # forEnvironment: every entry built for one environment:
-      # { playgrounds = { <entry> = drv; }; tutorials = ...; ... }. An
-      # entry whose published name clashes with another's fails.
-      forEnvironment =
-        e:
-        lib.mapAttrs' (
-          kind: k:
-          lib.nameValuePair "${kind}s" (
-            builtins.mapAttrs (entry: drv: builtins.seq (env.checkUnique names e kind entry) drv) (
-              collectors.${kind} k.dir e
-            )
-          )
-        ) kinds;
+      # Read authored names before checking uniqueness: checkUnique itself
+      # needs the name table. Only force the metadata, never the build.
+      entriesFor = e: builtins.mapAttrs (kind: k: collectors.${kind} k.dir e) kinds;
+      namedEntries = builtins.mapAttrs (_: entriesFor) namedEnvironments;
+      names = builtins.mapAttrs (_: builtins.mapAttrs (_: drv: drv.contentBaseName)) namedEntries.live;
 
-      builtByEnvironment = builtins.mapAttrs (_: forEnvironment) namedEnvironments;
+      checkedEntries =
+        e: entries:
+        lib.mapAttrs' (
+          kind: byName:
+          lib.nameValuePair "${kind}s" (
+            builtins.mapAttrs (entry: drv: builtins.seq (env.checkUnique names e kind entry) drv) byName
+          )
+        ) entries;
+
+      forEnvironment = e: checkedEntries e (entriesFor e);
+      builtByEnvironment = builtins.mapAttrs (id: checkedEntries namedEnvironments.${id}) namedEntries;
 
       # { <entry> = { <environment> = drv; }; } for one kind.
       byEntry =
         kind:
         builtins.mapAttrs (
           entry: _: builtins.mapAttrs (_: built: built."${kind}s".${entry}) builtByEnvironment
-        ) entryPaths.${kind};
+        ) namedEntries.live.${kind};
     in
     {
       bakeModules = modules;

@@ -1,6 +1,6 @@
 # niximiuz example
 
-A minimal content repository demonstrating `mkContentPipeline`. It includes a playground, a tutorial, a challenge,
+A minimal content repository demonstrating `mkContentPipeline`. It includes a playground, two tutorials, a challenge,
 and two courses demonstrating flat lessons and lessons grouped into modules.
 
 ## Layout
@@ -13,7 +13,8 @@ example/
 ├── playgrounds/
 │   └── niximiuz-example/: playground; builds a rootfs image
 ├── tutorials/
-│   └── niximiuz-example/: markdown + template variables
+│   ├── niximiuz-example/: manifest.nix + templated markdown
+│   └── niximiuz-generated-example/: default.nix + a generated download
 ├── challenges/
 │   └── niximiuz-example/: index.md + solution.md
 └── courses/
@@ -25,16 +26,32 @@ example/
 
 The flake auto-flattens every content entry into
 `packages.<system>.<kind>-<entry>-<environment>`, for the `live` and
-`staging` environments. Adding a new manifest.nix
-under any content directory surfaces automatically, no flake edit.
+`staging` environments. Adding a `manifest.nix` or `default.nix` under any
+content directory surfaces automatically, no flake edit.
 
 ```bash
 nix flake show                                          # list everything
 nix flake check                                         # build every content derivation
+nix build .#tutorial-niximiuz-example-live               # implicit builder
+nix build .#tutorial-niximiuz-generated-example-live     # explicit builder
 nix build .#playground-hello-live                       # single entry
 nix build .#bake-hello                                  # bake file for an image
 nix build .#course-niximiuz-simple-example-live         # flat course
 nix build .#course-niximiuz-modular-example-staging     # modular course
+```
+
+## Authoring tutorials
+
+Start with [the manifest-only tutorial](tutorials/niximiuz-example/manifest.nix).
+The framework renders `index.md` and packages the tutorial automatically.
+
+Use [the explicit builder](tutorials/niximiuz-generated-example/default.nix)
+when the build needs another derivation. It requests `gzip` and `runCommand`
+from Nixpkgs to generate a download, while `source = ./.` keeps the same
+Markdown rendering. Inspect the result after building the second tutorial:
+
+```bash
+gzip -dc result/content/__static__/greeting.txt.gz  # Hello from live!
 ```
 
 ## Authoring courses
@@ -282,7 +299,7 @@ lesson with a `playground` in its `manifest.nix`, with the lesson's
 the website does: lessons start only for someone enrolled. For a few
 minutes after a course is created, the platform answers "not found" to
 both, so the test retries for up to 10 minutes. Without tests or a
-solver, a test only checks that the session starts. The tutorial, the
+solver, a test only checks that the session starts. Both tutorials, the
 challenge and a lesson in each course run on the example playground,
 referenced with `lib.nameOf`. `solution/` and `tests/` directories are
 not published.

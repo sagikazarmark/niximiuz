@@ -287,8 +287,7 @@ let
     in
     {
       inherit name;
-      # Like other kinds: the slug goes to .content-name, not the header.
-      manifest = builtins.removeAttrs resolved [ "name" ];
+      manifest = resolved;
       body =
         if builtins.pathExists (source + "/index.md") then
           renderIn source coursePartials (baseVars // { manifest = baseVars.course; }) (source + "/index.md")
@@ -296,7 +295,6 @@ let
           "";
       static = staticDir;
       children = toCoreNodes { } tree;
-      rootFiles = common.contentNameFile resolved.name;
     };
 in
 {

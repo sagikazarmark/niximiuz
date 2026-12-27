@@ -15,8 +15,8 @@ Four layers, each usable on its own:
   [Templates](#templates)), and builders that build one entry for one
   environment. This is the higher-level interface authors work against.
 - **Loaders** (`./lib/loaders`), directory-convention readers. Walk a
-  repository laid out as `manifest.nix` + optional `bake.nix` / `vars.nix`
-  sidecars, and feed entries into the content builders.
+  repository laid out as `manifest.nix` or [an explicit `default.nix`](#explicit-content-builders)
+  with optional `bake.nix` / `vars.nix` sidecars, and feed entries into the content builders.
 - **Entrypoint** (`default.nix`), `mkContentPipeline` wires all three
   layers together with iximiuz-standard repo conventions (amd64-only
   platforms, ubuntu rootfs default, `live` + `staging` environments and pull
@@ -431,6 +431,7 @@ mkContentPipeline {
   extraBakeLibExtensions  = _final: _prev: {};
   extraManifestLibExtensions = _name: _path: _env: _final: _prev: {}; # repo-specific manifest helpers under `lib`
   extraManifestArgs       = _name: _path: _env: {};                  # repo-specific manifest fields
+  contentOverlay          = _final: _prev: {};                       # extend the default.nix package scope
   extraPostResolve        = { playgrounds = env: resolved: resolved; }; # per-kind manifest defaults, any of playgrounds, tutorials, ... vendors
 }
 ```
@@ -640,3 +641,67 @@ Fields available in `manifest.nix`:
   `images.<target>.passthru.imageRef`.
 - anything you injected in `extraManifestArgs` (personal defaults,
   ...).
+
+## Explicit content builders
+
+Discovery accepts `manifest.nix` and `default.nix` in the same repository.
+When both exist in an entry, only `default.nix` runs. For example, adding
+this file to an existing tutorial gives the same build as `manifest.nix`
+alone:
+
+```nix
+# tutorials/getting-started/default.nix
+{ mkTutorial, manifestArgs }:
+mkTutorial {
+  source = ./.;
+  manifest = import ./manifest.nix manifestArgs;
+}
+```
+
+`source = ./.` uses the usual templates, pages and `static/` directory.
+An explicit `static` replaces that directory. Omit `source` to supply
+the parts directly, for example to package a generated download:
+
+```nix
+# tutorials/networking/default.nix
+{ mkTutorial, lib, writeText }:
+mkTutorial {
+  manifest = {
+    title = "Networking Basics";
+    playground.name = lib.nameOf "playground" "ubuntu";
+  };
+  body = ./index.md;  # passed through without template rendering
+  static."hosts.txt" = writeText "hosts" "127.0.0.1 localhost\n";
+}
+```
+
+The pipeline calls `default.nix` once per environment using `callPackage`.
+Ask for Nixpkgs packages by name, or for any of the manifest arguments
+above. `lib` combines `pkgs.lib` and the manifest helpers (helpers win).
+`manifestArgs` is the original set for importing a separate manifest.
+Nested `callPackage` calls use the same scope; `pkgs.callPackage` uses
+the ordinary Nixpkgs scope.
+
+Return the directory's content derivation, using `mkTutorial`,
+`mkPlayground`, `mkChallenge`, `mkTraining`, `mkCourse` or `mkVendor`.
+The builder supplies the entry name, environment, template defaults and
+bake file. Set `manifest.name` to change the published slug. Course
+modules and lessons still use `manifest.nix`.
+
+To share a builder across explicit entries, add a `contentOverlay` to
+`mkFlake` or `mkContentPipeline`. For example, tutorials can then request
+`mkLinuxTutorial` instead of `mkTutorial`:
+
+```nix
+contentOverlay = final: prev: {
+  mkLinuxTutorial = args: prev.mkTutorial (args // {
+    manifest = { categories = [ "linux" ]; } // args.manifest;
+  });
+};
+```
+
+The pipeline reads `contentKind`, `contentBaseName` (before environment
+suffixes), `contentName`, `contentTitle` and `contentSource` from the
+derivation without building it. Playgrounds also expose `manifest`.
+The source fingerprint covers the discovered directory even when the
+builder takes `body` directly.

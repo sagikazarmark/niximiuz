@@ -8,7 +8,7 @@ let
   discoverBakeModules =
     baseDir:
     let
-      entries = builtins.readDir baseDir;
+      entries = if builtins.pathExists baseDir then builtins.readDir baseDir else { };
       subdirs = builtins.filter (name: entries.${name} == "directory") (builtins.attrNames entries);
       withBakeNix = builtins.filter (name: builtins.pathExists (baseDir + "/${name}/bake.nix")) subdirs;
     in

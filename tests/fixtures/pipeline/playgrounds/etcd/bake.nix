@@ -1,0 +1,4 @@
+{ ... }:
+{
+  targets.main = "etcd";
+}
