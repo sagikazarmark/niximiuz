@@ -105,6 +105,8 @@ let
   combined = packagesFor {
     bake = bakeOptions // {
       lib = bakeLib;
+      # The same entry owns the module even when only Bake uses a string path.
+      playgroundsDir = toString (root + "/playgrounds");
     };
   };
   explicit = pipeline { };

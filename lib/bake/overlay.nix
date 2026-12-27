@@ -7,7 +7,8 @@ let
     images = pipeline.scope.modules.${name}.targets or { };
     bakeScope = pipeline.scope;
   };
-  ownsModule = (pipeline.modules.${name} or null) == entryPath + "/bake.nix";
+  modulePath = pipeline.modules.${name} or null;
+  ownsModule = modulePath != null && toString modulePath == toString (entryPath + "/bake.nix");
 in
 args
 // {
