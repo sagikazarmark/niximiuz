@@ -8,8 +8,8 @@
 #   content  what it would push: anything it is built from, shared
 #            files, entries it refers to, the framework and flake
 #            inputs included
-#   source   any file in its directory, those it doesn't push included
-#            (solvers, tests)
+#   source   any file in the entry directory or external source trees
+#            used in named environments, including solvers and tests
 #
 # The base is the merge base of the two revisions; an empty base, or one
 # whose fingerprints don't build, means everything changed both ways. A

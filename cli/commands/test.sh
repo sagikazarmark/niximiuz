@@ -27,7 +27,6 @@
 # @option --play <ID>  Test this running session instead
 # @flag --debug  On failure, leave the session running to inspect
 # @flag --preview $NIXIMIUZ_PREVIEW  The environment is a preview (pr-12), not a workspace
-# @env NIXIMIUZ_INCLUDE  JSON [{kind, name}, ...]: the entries an on-demand environment holds
 # @env NIXIMIUZ_FREE_TIER  false: the content has no free tier: --tier free is refused
 test() {
   local kind=$argc_kind name=$argc_name env=${argc_env:-staging}

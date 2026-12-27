@@ -1,6 +1,6 @@
 ---
-kind: page
+kind: @manifest.kind@
 title: Getting started (@env.id@)
 ---
 
-[Playground](/playgrounds/{% nameOf "playground" "etcd" %})
+[Playground](/playgrounds/etcd-io)

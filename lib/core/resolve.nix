@@ -123,6 +123,11 @@ let
   # for an explicit-naming attrset.
   isDerivation = v: builtins.isAttrs v && (v.type or null) == "derivation";
 
+  # builtins.path returns a store path as a string with context. Treat
+  # its subdirectories like ordinary paths for both checks and copying.
+  isSingleSource =
+    v: isDerivation v || builtins.isPath v || (builtins.isString v && builtins.hasContext v);
+
   # makeFilesCmds: copy a flexible file/dir spec into `target`.
   #
   #   null         → ""
@@ -141,7 +146,7 @@ let
           [ ]
         else if builtins.isList input then
           listCpCmds input target
-        else if isDerivation input || builtins.isPath input then
+        else if isSingleSource input then
           listCpCmds [ input ] target
         else if input == { } then
           [ ]
@@ -186,7 +191,7 @@ let
       builtins.concatMap (
         s: if isDir s then builtins.attrNames (builtins.readDir s) else [ (srcName s) ]
       ) spec
-    else if isDerivation spec || builtins.isPath spec then
+    else if isSingleSource spec then
       if isDir spec then builtins.attrNames (builtins.readDir spec) else [ (srcName spec) ]
     else if builtins.isAttrs spec then
       builtins.attrNames spec

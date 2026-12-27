@@ -25,7 +25,6 @@
 # @arg name  Only this entry, or the lessons under a path into a course: COURSE/MODULE/LESSON
 # @option -e --env $NIXIMIUZ_ENV <ENV>  Environment titles and courses are read in (default: staging)
 # @flag --preview $NIXIMIUZ_PREVIEW  The environment is a preview (pr-12), not a workspace
-# @env NIXIMIUZ_INCLUDE  JSON [{kind, name}, ...]: the entries an on-demand environment holds
 # @env NIXIMIUZ_FREE_TIER  false: the content has no free tier: no free tier tests
 tests() {
   local kind=${argc_kind:-} name=${argc_name:-} env=${argc_env:-staging}

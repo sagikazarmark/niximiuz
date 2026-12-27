@@ -1,6 +1,6 @@
 # niximiuz example
 
-A minimal content repository demonstrating `mkContentPipeline`. It includes a playground, a tutorial, a challenge,
+A minimal content repository demonstrating `mkFlake` with optional Bake integration enabled. It includes a playground, two tutorials, a challenge,
 and two courses demonstrating flat lessons and lessons grouped into modules.
 
 ## Layout
@@ -13,7 +13,8 @@ example/
 ├── playgrounds/
 │   └── niximiuz-example/: playground; builds a rootfs image
 ├── tutorials/
-│   └── niximiuz-example/: markdown + template variables
+│   ├── niximiuz-example/: manifest.nix + templated markdown
+│   └── niximiuz-generated-example/: default.nix + a generated download
 ├── challenges/
 │   └── niximiuz-example/: index.md + solution.md
 └── courses/
@@ -25,16 +26,32 @@ example/
 
 The flake auto-flattens every content entry into
 `packages.<system>.<kind>-<entry>-<environment>`, for the `live` and
-`staging` environments. Adding a new manifest.nix
-under any content directory surfaces automatically, no flake edit.
+`staging` environments. Adding a `manifest.nix` or `default.nix` under any
+content directory surfaces automatically, no flake edit.
 
 ```bash
 nix flake show                                          # list everything
 nix flake check                                         # build every content derivation
-nix build .#playground-hello-live                       # single entry
-nix build .#bake-hello                                  # bake file for an image
+nix build .#tutorial-niximiuz-example-live               # implicit builder
+nix build .#tutorial-niximiuz-generated-example-live     # explicit builder
+nix build .#playground-niximiuz-example-live           # single entry
+nix build .#bake-niximiuz-example                      # bake file for an image
 nix build .#course-niximiuz-simple-example-live         # flat course
 nix build .#course-niximiuz-modular-example-staging     # modular course
+```
+
+## Authoring tutorials
+
+Start with [the manifest-only tutorial](tutorials/niximiuz-example/manifest.nix).
+The framework renders `index.md` and packages the tutorial automatically.
+
+Use [the explicit builder](tutorials/niximiuz-generated-example/default.nix)
+when the build needs another derivation. It requests `gzip` and `runCommand`
+from Nixpkgs to generate a download, while `source = ./.` keeps the same
+Markdown rendering. Inspect the result after building the second tutorial:
+
+```bash
+gzip -dc result/content/__static__/greeting.txt.gz  # Hello from live!
 ```
 
 ## Authoring courses
@@ -95,15 +112,15 @@ You are on **@env.id@**, reading @manifest.title@ (k8s @data.bake.kubeVersion@).
 {% include "reporting-issues" what="tutorial" %}
 ````
 
-- `@path@` inserts data: `env` (`env.id`, `env.isLive`), `manifest`, `data` (from the
-  pipeline's `data` hook), and `course` / `module` on course pages. Other
+- `@path@` inserts data: `env` (`env.id`, `env.isLive`), `manifest`, `data` (from
+  `contentOverlay` or the builder), and `course` / `module` on course pages. Other
   `@...@` text, like an e-mail address, is left alone.
 - `{% ... %}` calls a function with quoted arguments. `|` pipes a result
   into the next function as its last argument.
 - `include "name"` renders `templates/name.md`. Its `key="value"`
   arguments are `@args.key@` inside the partial.
-- `nameOf "playground" "niximiuz-example"` gives another entry's name in
-  the environment being built, as `lib.nameOf` does in a `manifest.nix`.
+- `@manifest.playground.name@` reads the explicit playground name from
+  the tutorial's manifest.
 - To write the markup literally, wrap it in a string: `{% "@env.id@" %}`.
 
 See the niximiuz README for the full function list.
@@ -156,13 +173,21 @@ niximiuz test playground niximiuz-example
 niximiuz remove playground niximiuz-example                 # remove it again
 ```
 
-A workspace holds only what you push to it, so references to other
-entries go to staging: the tutorial above runs on the staging playground. To
-point them at your copies, list them in `NIXIMIUZ_INCLUDE`:
+A tutorial uses the live playground `niximiuz-example-2c20ac05` even in a
+workspace. To test both changes together, push the playground to `mark`
+and explicitly select that copy in the tutorial's `manifest.nix`:
+
+```nix
+{ env, ... }:
+{
+  # ...the rest of the tutorial manifest...
+  playground.name =
+    if env.id == "mark" then "niximiuz-example-2c20ac05-mark" else "niximiuz-example-2c20ac05";
+}
+```
 
 ```bash
-export NIXIMIUZ_INCLUDE='[{"kind": "tutorial", "name": "niximiuz-example"}, {"kind": "playground", "name": "niximiuz-example"}]'
-niximiuz push playground niximiuz-example
+niximiuz push playground niximiuz-example --create
 niximiuz push tutorial niximiuz-example --create         # runs on niximiuz-example-2c20ac05-mark
 ```
 
@@ -187,9 +212,8 @@ and so on.
   request, `niximiuz changed` lists the entries the PR changes (see below).
   Each one is pushed as a preview named
   `<name>-pr-<number>` (`niximiuz push --preview`), with a `[PR-<number>]` title.
-  Anyone with the link can open it, but it stays out of listings. Entries
-  changed in the same PR refer to each other's previews (a tutorial to
-  its playground's, say); references to anything else go to staging.
+  Anyone with the link can open it, but it stays out of listings. Each
+  preview keeps the playground name specified in its manifest.
   A comment on the PR lists the changed entries as soon as they're
   known ("Pushing"), then links to every preview once it is pushed
   ("Ready", or "Failed"). A newer push cancels the run and writes its
@@ -219,8 +243,8 @@ at both revisions and compares them. So a change to shared files, to an
 entry another one refers to, to the niximiuz framework or to a flake
 input counts for exactly the entries whose output it changes, and a
 change that leaves the output alone (a refactor) doesn't. Its **source**
-changes when any file in its directory does, those it doesn't push
-included: a solver, tests, notes. A pull request previews and tests
+changes when any file in its directory or an external `source` tree
+changes, including a solver, tests or notes. A pull request previews and tests
 entries changed either way; Release deploys only those whose content
 changed (`niximiuz changed --content`): a solver or test fix alone was
 tested on the preview, and has nothing new to push. The base is the
@@ -233,15 +257,6 @@ To preview locally, against a made-up id:
 niximiuz changed main HEAD                                  # KIND / NAME table
 niximiuz push course niximiuz-simple-example --env local --preview --create   # niximiuz-simple-example-local
 niximiuz remove course niximiuz-simple-example --env local --preview
-```
-
-A preview holds only the entry being previewed; references to other
-entries go to staging. To preview several together, as CI does for a PR, list
-them in `NIXIMIUZ_INCLUDE`:
-
-```bash
-export NIXIMIUZ_INCLUDE=$(niximiuz changed -o json main HEAD)
-niximiuz push tutorial niximiuz-example --env local --preview --create
 ```
 
 The workflows need, in the repository settings:
@@ -282,9 +297,9 @@ lesson with a `playground` in its `manifest.nix`, with the lesson's
 the website does: lessons start only for someone enrolled. For a few
 minutes after a course is created, the platform answers "not found" to
 both, so the test retries for up to 10 minutes. Without tests or a
-solver, a test only checks that the session starts. The tutorial, the
+solver, a test only checks that the session starts. Both tutorials, the
 challenge and a lesson in each course run on the example playground,
-referenced with `lib.nameOf`. `solution/` and `tests/` directories are
+referenced by its live platform name. `solution/` and `tests/` directories are
 not published.
 
 ### In your workspace
@@ -296,10 +311,8 @@ niximiuz test tutorial niximiuz-example                 # premium tier
 niximiuz test tutorial niximiuz-example --tier free
 ```
 
-A workspace entry refers to the staging copies of everything else. To
-test on your own copy of the playground, push both with
-`NIXIMIUZ_INCLUDE` set (see [Working copies](#working-copies)), and keep
-it set for `niximiuz test`.
+To test on your own copy of the playground, set its name in the
+tutorial manifest before pushing (see [Working copies](#working-copies)).
 
 To work on a solver or tests, start a session, test it as often as you
 like, then stop it:

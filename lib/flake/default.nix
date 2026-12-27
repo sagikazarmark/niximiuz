@@ -27,9 +27,7 @@ let
     );
 
   # wrapPaths: convert `{ name = <store-path>; ... }` into
-  # `{ name = <derivation symlinking that path>; ... }`. Bake files come
-  # out of nix-docker-bake as raw store paths; `packages.<system>.*`
-  # requires derivations, so this wraps them into trivial symlink drvs.
+  # `{ name = <derivation symlinking that path>; ... }` for packages.
   wrapPaths =
     byName: builtins.mapAttrs (name: path: pkgs.runCommand name { } "ln -s ${path} $out") byName;
 
@@ -45,26 +43,14 @@ let
       builtins.attrNames built
     );
 
-  contentKinds = [
-    "playgrounds"
-    "tutorials"
-    "challenges"
-    "trainings"
-    "courses"
-    "vendors"
-  ];
+  contentKinds = (import ../content/kinds.nix { inherit lib; }).names;
 
   # mkPackages: project an `mkContentPipeline` output into the flat
   # attrset `packages.<system>` wants: `<kind>-<entry>-<environment>` for
-  # the named environments, `bake-<module>` for bake files. Kind names
-  # are singularized (playgrounds → playground, courses → course), bake
-  # files wrapped into symlink derivations.
+  # the named environments.
   mkPackages =
     content:
-    builtins.foldl' (
-      acc: kind: acc // flatten (lib.removeSuffix "s" kind) (content.${kind} or { })
-    ) { } contentKinds
-    // wrapPaths (prefixed "bake" (content.bakeFiles or { }));
+    builtins.foldl' (acc: kind: acc // flatten kind (content."${kind}s" or { })) { } contentKinds;
 
   # mkEntries: every entry, as a list of `{ kind; name; }` (kind
   # singular), by kind then name. Evaluates only: nothing is built.
@@ -72,53 +58,87 @@ let
   mkEntries =
     content:
     builtins.concatMap (
-      kind:
-      map (name: {
-        kind = lib.removeSuffix "s" kind;
-        inherit name;
-      }) (builtins.attrNames (content.${kind} or { }))
+      kind: map (name: { inherit kind name; }) (builtins.attrNames (content."${kind}s" or { }))
     ) contentKinds;
+
+  # Only the flake check compares entries. Use actual published names
+  # across all named environments, including overrides and derived slugs.
+  mkNameCheck =
+    content:
+    let
+      copies = builtins.concatMap (
+        { kind, name }:
+        lib.mapAttrsToList (id: drv: {
+          target = "${kind}/${drv.contentName}";
+          origin = "${kind}/${name} (${id})";
+        }) content."${kind}s".${name}
+      ) (mkEntries content);
+      byTarget = builtins.groupBy (copy: copy.target) copies;
+      collisions = lib.filterAttrs (_: group: builtins.length group > 1) byTarget;
+      describe = target: group: "${target}: ${lib.concatMapStringsSep ", " (copy: copy.origin) group}";
+    in
+    if collisions != { } then
+      throw "Duplicate published names:\n${lib.concatStringsSep "\n" (lib.mapAttrsToList describe collisions)}"
+    else
+      pkgs.runCommand "niximiuz-content-names" { } "touch $out";
 
   # mkFingerprints: a derivation whose output is a JSON object mapping
   # every entry (`"<kind>/<entry>"`, kind singular) to two SHA-256s:
   #
   #   content  what it builds in every named environment: the files it
-  #            would push, its bake file included. Two revisions'
+  #            would push, including generated root files. Two revisions'
   #            differ exactly when pushing it would change something,
   #            whatever caused it: its own files, shared files, an entry
   #            it refers to, the framework or a flake input.
-  #   source   its source directory (`contentSource`): differs when any
-  #            file of it does, those it doesn't push included, such as
-  #            its solver and tests. Empty without one.
+  #   source   the entry directory and any external source trees rendered
+  #            in named environments, including unpublished files such as
+  #            solvers and tests. Empty without a source.
   #
   # Building it builds every entry.
   mkFingerprints =
     content:
     let
-      entries = builtins.concatMap (
-        kind:
-        lib.mapAttrsToList (entry: byEnvironment: {
-          key = "${lib.removeSuffix "s" kind}/${entry}";
-          inherit byEnvironment;
-        }) (content.${kind} or { })
-      ) contentKinds;
-
-      # One `<key>\t<content sha256>\t<source sha256>` line per entry. The
-      # content hash covers each environment's name and output, in name
-      # order; the source hash, the source directory every environment
-      # shares.
-      entryLine =
-        { key, byEnvironment }:
+      # Preserve existing single-directory hashes. Combine distinct trees
+      # in environment order, never by store path (which varies by revision).
+      sourceHash =
+        byEnvironment:
         let
+          sources = lib.unique (
+            builtins.concatMap (
+              drv:
+              let
+                entry = drv.contentSource or null;
+                source = drv.contentRenderSource or null;
+              in
+              lib.optional (entry != null) entry
+              ++ lib.optional (
+                source != null && (entry == null || !lib.hasPrefix "${toString entry}/" (toString source))
+              ) source
+            ) (builtins.attrValues byEnvironment)
+          );
+          hash = path: "hash_path ${lib.escapeShellArg "${path}"}";
+        in
+        if sources == [ ] then
+          ""
+        else if builtins.length sources == 1 then
+          "$(${hash (builtins.head sources)})"
+        else
+          "$({ ${lib.concatMapStringsSep "; " hash sources}; } | sha256sum | cut -d' ' -f1)";
+
+      # One `<key>\t<content sha256>\t<source sha256>` line per entry.
+      entryLine =
+        { kind, name }:
+        let
+          key = "${kind}/${name}";
+          byEnvironment = content."${kind}s".${name};
           parts = lib.mapAttrsToList (
             environment: drv: ''printf '%s %s\n' ${lib.escapeShellArg environment} "$(hash_path ${drv})"''
           ) byEnvironment;
-          source = (lib.head (lib.attrValues byEnvironment)).contentSource or null;
         in
         ''
           printf '%s\t%s\t%s\n' ${lib.escapeShellArg key} "$({
             ${lib.concatStringsSep "\n  " parts}
-          } | sha256sum | cut -d' ' -f1)" "${if source == null then "" else "$(hash_path ${source})"}"
+          } | sha256sum | cut -d' ' -f1)" "${sourceHash byEnvironment}"
         '';
     in
     pkgs.runCommand "niximiuz-fingerprints" { nativeBuildInputs = [ pkgs.jq ]; } ''
@@ -134,12 +154,13 @@ let
       }
 
       {
-        ${lib.concatMapStrings entryLine entries}
+        ${lib.concatMapStrings entryLine (mkEntries content)}
       } | jq -Rn '[inputs | split("\t") | {key: .[0], value: {content: .[1], source: .[2]}}] | from_entries' > $out
     '';
 in
 {
   inherit
+    mkNameCheck
     flatten
     flattenEnvironment
     wrapPaths

@@ -22,23 +22,13 @@ let
     inherit core content pkgs;
   };
 
-  playground = import ./builders/playground.nix builderDeps;
-  tutorial = import ./builders/tutorial.nix builderDeps;
-  challenge = import ./builders/challenge.nix builderDeps;
-  training = import ./builders/training.nix builderDeps;
-  course = import ./builders/course.nix builderDeps;
-  vendor = import ./builders/vendor.nix builderDeps;
+  kinds = import ./kinds.nix { inherit (pkgs) lib; };
+  builders = pkgs.lib.genAttrs' kinds.names (
+    kind:
+    let
+      name = kinds.builderName kind;
+    in
+    pkgs.lib.nameValuePair name (import (./builders + "/${kind}.nix") builderDeps).${name}
+  );
 in
-content
-// {
-  # Content builders, one entry point per kind. Each builds one entry for
-  # one environment (`env`, from mkEnvironment). Static mode when the
-  # caller supplies the parts (body, ...); orchestrating mode (pages
-  # rendered from the source directory) when the caller supplies `source`.
-  inherit (playground) mkPlayground;
-  inherit (tutorial) mkTutorial;
-  inherit (challenge) mkChallenge;
-  inherit (training) mkTraining;
-  inherit (course) mkCourse;
-  inherit (vendor) mkVendor;
-}
+content // builders

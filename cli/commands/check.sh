@@ -8,7 +8,6 @@
 # @arg name!  Entry name (its directory)
 # @option -e --env $NIXIMIUZ_ENV <ENV>  Environment (default: staging): live, staging, a workspace or a preview id
 # @flag --preview $NIXIMIUZ_PREVIEW  The environment is a preview (pr-12), not a workspace
-# @env NIXIMIUZ_INCLUDE  JSON [{kind, name}, ...]: the entries an on-demand environment holds
 check() {
   local kind=$argc_kind name=$argc_name env=${argc_env:-staging} out
   env_preview "$env"

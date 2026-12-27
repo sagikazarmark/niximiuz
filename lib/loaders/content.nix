@@ -18,10 +18,8 @@ let
     existingGlobals ++ perEntry;
 
   # mkManifestArgs: build the function that feeds arguments into every
-  # entry's `manifest.nix`. Returns a generic set (name, env, pkgs, lib);
-  # when a `bakeScope` is supplied, additionally injects the per-name
-  # bake-module targets and exposes `bakeScope` itself. `env` is an
-  # environment (content.mkEnvironment); manifests see `viewEnv env`
+  # entry's `manifest.nix`. Returns a generic set (name, env, pkgs, lib).
+  # `env` is an environment (content.mkEnvironment); manifests see `viewEnv env`
   # (content.environment.view: { id, isLive }), while `libFor` and
   # `extras` get the environment itself. Consumers layer additional fields via `extras name path env`;
   # `libFor` computes the helper namespace separately so helper injection
@@ -30,7 +28,6 @@ let
     {
       pkgs,
       viewEnv,
-      bakeScope ? null,
       libFor ?
         _name: _path: _env:
         { },
@@ -44,93 +41,111 @@ let
       env = viewEnv env;
       lib = libFor name path env;
     }
-    // (
-      if bakeScope != null then
-        {
-          images = bakeScope.modules.${name}.targets or { };
-          inherit bakeScope;
-        }
-      else
-        { }
-    )
     // (extras name path env);
 
-  # mkEntryData: factory for the per-entry `@data.bake.*@` data fn. Merges
-  # the caller-supplied `bakeConfigData` (static across entries) with a
-  # sibling `vars.nix` when present. Entries without a `vars.nix` just
-  # get `bakeConfigData`; callers that want a fallback (e.g. from
-  # bakeScope module `passthru.vars`) wrap this helper or write their
-  # own fn, the library stays agnostic of scope shape.
-  mkEntryData =
-    { bakeConfigData }:
-    name: path:
-    let
-      varsPath = path + "/vars.nix";
-      siblingVars = if builtins.pathExists varsPath then import varsPath else { };
-    in
-    {
-      bake = bakeConfigData // siblingVars;
-    };
-
-  # discoverManifests: { <entry> = <path>; } for every directory under
-  # `baseDir` with a manifest.nix.
-  discoverManifests =
-    core: baseDir:
+  discover =
+    hasMarker: core: baseDir:
     core.discoverEntries {
-      inherit baseDir;
-      hasMarker = _name: p: builtins.pathExists (p + "/manifest.nix");
+      inherit baseDir hasMarker;
       toEntry = _name: path: path;
     };
 
-  # mkCollectors: compose a set of flavor builders into repo-walking
-  # loaders. Given a `perKind` map of flavor builders (each takes
-  # `{ name, env, manifest, source, templateDirs, templateFunctions, data,
-  # rootFiles, nodeManifestArgs }` and returns the entry built for `env`),
-  # produces the same keys as
-  # `baseDir -> env -> { <entry> = <drv>; ... }` functions.
-  #
-  # The flavor builder owns the authoring→core translation (template
-  # rendering, body extraction, access control, etc.). This helper only
-  # walks the directory, loads each manifest.nix for the environment and
-  # wires each entry's path to its flavor builder.
-  mkCollectors =
+  hasManifest = _name: path: builtins.pathExists (path + "/manifest.nix");
+  discoverManifests = discover hasManifest;
+  discoverContent = discover (
+    name: path: hasManifest name path || builtins.pathExists (path + "/default.nix")
+  );
+
+  callEntry = import ../content/scope.nix;
+
+  # For each kind, discover once and return { <entry> = env: drv; }.
+  # The entry point and directory defaults are shared by all environments.
+  mkEntryLoaders =
     {
       perKind,
       core,
       manifestArgs,
       templateDirs,
-      data,
+      data ? _name: _path: { },
       extraRootFiles ? _name: _path: { },
       templateFunctions ? _env: { },
+      contentOverlay ? null,
     }:
     builtins.mapAttrs (
-      _kind: flavorBuilder: baseDir: env:
+      collection: flavorBuilder: baseDir:
       builtins.mapAttrs (
         name: path:
         let
-          args = manifestArgs name path env;
-        in
-        flavorBuilder {
-          inherit name env;
-          manifest = import (path + "/manifest.nix") args;
-          source = path;
-          templateDirs = templateDirs path;
-          templateFunctions = templateFunctions env;
-          data = data name path;
+          explicit = builtins.pathExists (path + "/default.nix");
+          file = path + (if explicit then "/default.nix" else "/manifest.nix");
           rootFiles = extraRootFiles name path;
-          # For builders that load more manifest.nix files below the
-          # entry (course modules and lessons).
-          nodeManifestArgs = args;
-        }
-      ) (discoverManifests core baseDir)
+          entryData = data name path;
+          dirs = templateDirs path;
+          fromManifest = args: {
+            manifest = import file args;
+            source = path;
+          };
+        in
+        env:
+        let
+          args = manifestArgs name path env;
+          build =
+            options:
+            flavorBuilder (
+              {
+                templateDirs = dirs;
+                templateFunctions = templateFunctions env;
+                nodeManifestArgs = args;
+                data = entryData;
+              }
+              // options
+              // {
+                inherit name env;
+              }
+            );
+        in
+        # A standalone manifest collector needs neither Nixpkgs nor a
+        # derivation contract. The preset always supplies an overlay.
+        if !explicit && contentOverlay == null then
+          build (fromManifest args // { inherit rootFiles; })
+        else
+          callEntry {
+            inherit
+              collection
+              path
+              file
+              args
+              build
+              rootFiles
+              ;
+            data = entryData;
+            contentOverlay = if contentOverlay == null then (_final: _prev: { }) else contentOverlay;
+            load =
+              scope: builder:
+              if explicit then scope.callPackage file { } else scope.${builder} (fromManifest scope.manifestArgs);
+          }
+      ) (discoverContent core baseDir)
     ) perKind;
+
+  # Environment-first projection for callers collecting a whole directory:
+  # <kind> = baseDir: env: { <entry> = drv; }.
+  mkCollectors =
+    options:
+    builtins.mapAttrs (
+      _: load: baseDir:
+      let
+        entries = load baseDir;
+      in
+      env: builtins.mapAttrs (_: build: build env) entries
+    ) (mkEntryLoaders options);
 in
 {
   inherit
     mkTemplateDirs
     mkManifestArgs
-    mkEntryData
     discoverManifests
+    discoverContent
+    mkEntryLoaders
     mkCollectors
     ;
 }

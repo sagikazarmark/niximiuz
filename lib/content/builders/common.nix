@@ -20,9 +20,8 @@
 #   pages.render "solution.md"  its rendered text
 #   args                        the builder's own arguments, for
 #                               kind-specific ones
-# `defaultBuilderArgs` captures the tutorial-style shape (manifest minus
-# name, body from index.md, static, .content-name rootFile) and kinds
-# compose off it as needed.
+# `defaultBuilderArgs` captures the tutorial-style shape (body from
+# index.md, static). Publication sidecars are shared by both modes.
 {
   core,
   content,
@@ -31,29 +30,13 @@
 let
   inherit (pkgs) lib;
 
-  isPlainAttrs = v: builtins.isAttrs v && (v.type or null) != "derivation";
-
-  mergeRootFiles =
-    context: base: extra:
-    if extra == null || extra == { } then
-      base
-    else if base == null then
-      extra
-    else if isPlainAttrs base && isPlainAttrs extra then
-      base // extra
-    else
-      throw "${context}: generated rootFiles can only be merged with attrset rootFiles";
-
-  applyRootFiles =
-    context: args: extra:
-    let
-      merged = mergeRootFiles context (args.rootFiles or null) extra;
-    in
-    if merged == null then args else args // { rootFiles = merged; };
+  inherit (import ../derivation.nix { inherit lib; }) withMetadata mergeRootFiles;
+  inherit (import ../kinds.nix { inherit lib; }) builderName;
 
   # Arguments the builders take that are not the core builder's.
   builderOnlyArgs = [
     "env"
+    "useNameFile"
     "source"
     "templateDirs"
     "templateFunctions"
@@ -63,23 +46,7 @@ let
   ];
 
   # label: the builder's name in errors, "content.mkPlayground".
-  label =
-    kind: "content.mk${lib.toUpper (builtins.substring 0 1 kind)}${builtins.substring 1 (-1) kind}";
-
-  # withContent: the content's name and title on the platform, as the
-  # environment derives them from the resolved manifest, as the
-  # derivation's `contentName` (the slug) and `contentTitle` (the name
-  # when the manifest has no title), and its source directory as
-  # `contentSource` (null without one), to read without building.
-  # Attributes only: the output stays the same.
-  withContent =
-    resolved: source: drv:
-    drv
-    // {
-      contentName = resolved.name;
-      contentTitle = resolved.title or resolved.name;
-      contentSource = source;
-    };
+  label = kind: "content.${builderName kind}";
 
   # contentNameFile: the `.content-name` root file carrying the slug, which
   # stays out of the manifest header.
@@ -115,10 +82,9 @@ let
     }:
     {
       inherit name;
-      manifest = builtins.removeAttrs resolved [ "name" ];
+      manifest = resolved;
       body = pages.render "index.md";
       static = staticDir;
-      rootFiles = contentNameFile resolved.name;
     };
 
   # templatePages: the `pages` helper for a source directory. Templates
@@ -191,6 +157,7 @@ let
     {
       kind,
       coreBuilder,
+      templateKind ? kind,
       placeAccessControl ? noHook,
       builderArgs ? defaultBuilderArgs,
       accessControlInFiles ? false,
@@ -200,6 +167,7 @@ let
       env,
       manifest,
       source ? null,
+      useNameFile ? source != null,
       templateDirs ? [ ],
       templateFunctions ? { },
       data ? { },
@@ -208,10 +176,6 @@ let
       ...
     }@args:
     let
-      restArgs = builtins.removeAttrs args builderOnlyArgs;
-
-      accessControlRootFiles = if accessControlInFiles then { } else accessControlFile kind env manifest;
-
       resolved = resolve {
         inherit
           kind
@@ -223,48 +187,49 @@ let
           ;
       };
 
-      pages = templatePages kind resolved args;
+      coreArgs =
+        if source == null then
+          builtins.removeAttrs args builderOnlyArgs // { manifest = resolved; }
+        else
+          builderArgs {
+            inherit
+              name
+              env
+              source
+              templateDirs
+              templateFunctions
+              data
+              resolved
+              args
+              ;
+            pages = templatePages templateKind resolved args;
+            staticDir = args.static or (core.discoverAssets source).static;
+          };
+
+      # Discovered entries use the same publication layout whether they
+      # render a source tree or supply their own body. Standalone static
+      # builders keep the resolved name in the header as before.
+      separateName = kind != "playground" && useNameFile;
+      sidecars =
+        lib.optionalAttrs separateName (contentNameFile resolved.name)
+        // lib.optionalAttrs (!accessControlInFiles) (accessControlFile kind env manifest);
     in
-    withContent resolved source (
+    withMetadata kind args resolved (
       coreBuilder (
-        applyRootFiles "${label kind}.rootFiles" (
-          if source == null then
-            restArgs
-            // {
-              inherit name;
-              manifest = resolved;
-            }
-          else
-            # Orchestrating mode: hand off to the kind's builderArgs, then merge
-            # any caller-provided root sidecars.
-            applyRootFiles "${label kind}.rootFiles" (builderArgs {
-              inherit
-                name
-                env
-                source
-                templateDirs
-                templateFunctions
-                data
-                resolved
-                pages
-                args
-                ;
-              staticDir = (core.discoverAssets source).static;
-            }) rootFiles
-        ) accessControlRootFiles
+        coreArgs
+        // {
+          manifest =
+            if separateName then builtins.removeAttrs coreArgs.manifest [ "name" ] else coreArgs.manifest;
+          # Keep sidecars lazy: reading contentBaseName must not resolve public.
+          rootFiles = mergeRootFiles "${label kind}.rootFiles" rootFiles sidecars;
+        }
       )
     );
 in
 {
   inherit
-    accessControlFile
-    builderOnlyArgs
-    contentNameFile
     defaultBuilderArgs
     mkBuilder
-    resolve
     templateManifest
-    templatePages
-    withContent
     ;
 }

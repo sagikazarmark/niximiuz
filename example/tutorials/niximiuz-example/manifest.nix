@@ -1,7 +1,4 @@
-{
-  lib,
-  ...
-}:
+{ ... }:
 {
   name = "niximiuz-example-9b788ed3";
   title = "Niximiuz Example";
@@ -9,12 +6,8 @@
 
   categories = [ "linux" ];
 
-  playground = {
-    # The playground's name in the environment being built: a preview
-    # links to the preview's playground when the pull request changes it
-    # too, and to the staging one otherwise.
-    name = lib.nameOf "playground" "niximiuz-example";
-  };
+  # Use the live playground even when previewing this tutorial.
+  playground.name = "niximiuz-example-2c20ac05";
 
   tasks = {
     verify_marker_file = {

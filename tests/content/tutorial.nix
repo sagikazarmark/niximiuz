@@ -60,6 +60,21 @@ in
     expected = "recorded-mkTutorial";
   };
 
+  testAuthoredNameDoesNotForcePublication = {
+    expr =
+      (contentR.mkTutorial {
+        name = "directory";
+        env = live;
+        manifest = {
+          name = "authored-name";
+          public = throw "access control evaluated during name lookup";
+        };
+        postResolve = throw "manifest resolved during name lookup";
+        body = throw "body evaluated during name lookup";
+      }).contentBaseName;
+    expected = "authored-name";
+  };
+
   # ---------- passthrough to core ----------
 
   # `name` and `body` pass through unchanged: static mode renders nothing.

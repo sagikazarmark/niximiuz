@@ -34,60 +34,35 @@ let
 
   # Templates render during evaluation, so the builders run for real
   # against the fixture tree; only the core builders are recorded.
-  builderDeps = {
+  content = import ../../lib/content {
     core = recordingCore;
-    content = import ../../lib/content {
-      pkgs = mockPkgs;
-      core = recordingCore;
-    };
     pkgs = mockPkgs;
   };
-  playgroundBuilder = import ../../lib/content/builders/playground.nix builderDeps;
-  tutorialBuilder = import ../../lib/content/builders/tutorial.nix builderDeps;
-  challengeBuilder = import ../../lib/content/builders/challenge.nix builderDeps;
-  trainingBuilder = import ../../lib/content/builders/training.nix builderDeps;
-  courseBuilder = import ../../lib/content/builders/course.nix builderDeps;
-  vendorBuilder = import ../../lib/content/builders/vendor.nix builderDeps;
 
   presets = import ../../lib/loaders;
-  inherit (builderDeps.content) environment mkEnvironment;
+  inherit (content) environment mkEnvironment;
 
   live = mkEnvironment { id = "live"; };
   dev = mkEnvironment { id = "dev"; };
 
-  # What the pipeline reads from the live manifests.
-  names = {
-    playground.etcd = "etcd-io";
-  };
-
   manifestArgs = name: _path: env: {
     inherit name;
     env = environment.view env;
-    lib.nameOf = environment.nameOf names env;
   };
 
   collectors = presets.content.mkCollectors {
     perKind = {
-      playgrounds = playgroundBuilder.mkPlayground;
-      tutorials = tutorialBuilder.mkTutorial;
-      challenges = challengeBuilder.mkChallenge;
-      trainings = trainingBuilder.mkTraining;
-      courses = courseBuilder.mkCourse;
-      vendors = vendorBuilder.mkVendor;
+      playgrounds = content.mkPlayground;
+      tutorials = content.mkTutorial;
+      challenges = content.mkChallenge;
+      trainings = content.mkTraining;
+      courses = content.mkCourse;
+      vendors = content.mkVendor;
     };
     core = recordingCore;
     inherit manifestArgs;
     templateDirs = _path: [ ];
     data = _name: _path: { };
-    templateFunctions = env: {
-      nameOf = {
-        params = [
-          "string"
-          "string"
-        ];
-        fn = a: environment.nameOf names env (builtins.elemAt a 0) (builtins.elemAt a 1);
-      };
-    };
     extraRootFiles =
       name: _path:
       if
@@ -162,11 +137,10 @@ in
     expected = "rec-tutorial";
   };
 
-  # Pages are rendered for the environment, with the pipeline's
-  # template functions.
+  # Rendering changes the entry's environment, not its playground.
   testMkTutorialsRendersBody = {
     expr = tutorials.lb._args.body;
-    expected = "# Tutorial body\n\nPlay on etcd-io-dev (dev).\n";
+    expected = "# Tutorial body\n\nPlay on etcd-io (dev).\n";
   };
 
   testMkTutorialsRendersBodyLive = {
@@ -174,10 +148,9 @@ in
     expected = "# Tutorial body\n\nPlay on etcd-io (live).\n";
   };
 
-  # Manifests get the environment's lib.
-  testMkTutorialsManifestNameOf = {
+  testMkTutorialsKeepsPlaygroundName = {
     expr = tutorials.lb._args.manifest.playground.name;
-    expected = "etcd-io-dev";
+    expected = "etcd-io";
   };
 
   testMkTutorialsDevName = {
@@ -296,7 +269,7 @@ in
   };
 
   # Node manifests see the same args as the course manifest (here the
-  # test's manifestArgs: name, env, lib) plus nodeName.
+  # test's manifestArgs: name, env) plus nodeName.
   testMkCoursesNodeManifestArgs = {
     expr = courses.simple._args.children."01-first".manifest.description;
     expected = "first lesson on dev";
@@ -304,9 +277,23 @@ in
 
   # ---------- mkVendors ----------
 
+  testVendorPublishesAsPageWithSeparateName = {
+    expr = {
+      inherit (vendors.acme) contentKind contentName;
+      hasHeaderName = vendors.acme._args.manifest ? name;
+      fileName = vendors.acme._args.rootFiles.".content-name".text;
+    };
+    expected = {
+      contentKind = "vendor";
+      contentName = "acme-learning-dev";
+      hasHeaderName = false;
+      fileName = "acme-learning-dev";
+    };
+  };
+
   testMkVendorsRendersIndex = {
     expr = vendors.acme._args.body;
-    expected = "Play on etcd-io-dev (dev).\n";
+    expected = "Play on etcd-io (dev).\n";
   };
 
   testMkVendorsRendersIndexLive = {
@@ -322,7 +309,7 @@ in
       title: Getting started (dev)
       ---
 
-      [Playground](/playgrounds/etcd-io-dev)
+      [Playground](/playgrounds/etcd-io)
     '';
   };
 }

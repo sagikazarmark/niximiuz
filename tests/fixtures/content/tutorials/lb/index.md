@@ -1,3 +1,3 @@
 # Tutorial body
 
-Play on {% nameOf "playground" "etcd" %} (@env.id@).
+Play on @manifest.playground.name@ (@env.id@).

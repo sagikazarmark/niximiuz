@@ -14,67 +14,76 @@ Four layers, each usable on its own:
   markdown templating (rendered during evaluation, see
   [Templates](#templates)), and builders that build one entry for one
   environment. This is the higher-level interface authors work against.
-- **Loaders** (`./lib/loaders`), directory-convention readers. Walk a
-  repository laid out as `manifest.nix` + optional `bake.nix` / `vars.nix`
-  sidecars, and feed entries into the content builders.
-- **Entrypoint** (`default.nix`), `mkContentPipeline` wires all three
-  layers together with iximiuz-standard repo conventions (amd64-only
-  platforms, ubuntu rootfs default, `live` + `staging` environments and pull
-  request previews, content-addressed `${registry}/${path}:${hash}` image
-  tags).
+- **Loaders** (`./lib/loaders`), directory-convention readers. Discover
+  `manifest.nix` or [an explicit `default.nix`](#explicit-content-builders)
+  for content, and `bake.nix` for images.
+- **Pipelines** (`default.nix`), `mkContentPipeline` builds content for
+  named environments, previews and workspaces. `mkBakePipeline` produces
+  Docker Bake files independently. `mkFlake` connects them with
+  `mkBakeOverlay` when you opt into image builds.
 
 ## Usage
 
-A content repository's whole flake, for a repository in the standard
-layout (`playgrounds/<name>/manifest.nix`, `tutorials/<name>/manifest.nix`,
-..., with optional `bake.nix` / `vars.nix` sidecars next to each
-playground):
+A content repository's whole flake, for the standard layout
+(`playgrounds/<name>/manifest.nix`, `tutorials/<name>/manifest.nix`, ...):
 
 ```nix
 {
   inputs = {
     nixpkgs.url = "github:NixOS/nixpkgs/nixos-unstable";
-    bake.url = "github:sagikazarmark/nix-docker-bake";
     niximiuz.url = "github:sagikazarmark/niximiuz";  # example URL
     niximiuz.inputs.nixpkgs.follows = "nixpkgs";
   };
 
-  outputs = { nixpkgs, bake, niximiuz, ... }:
+  outputs = { nixpkgs, niximiuz, ... }:
     niximiuz.mkFlake {
       inherit nixpkgs;
-      bake = bake.lib;
       root = ./.;
-      registry = "ghcr.io/you/your-labs";
-      # Any other mkContentPipeline argument (vars, environments, data,
-      # extraManifestLibExtensions, ...), and optionally `systems`.
+      # Any other mkContentPipeline argument (vars, environments,
+      # contentOverlay, ...), and optionally `systems`.
     };
 }
 ```
 
-That gives, for every system:
+To build images from `playgrounds/<name>/bake.nix`, add
+`inputs.bake.url = "github:sagikazarmark/nix-docker-bake";`, include
+`bake` in the `outputs` arguments, and pass this option to `mkFlake`:
 
-- `packages.<system>.<kind>-<entry>-<environment>` and `bake-<module>`
+```nix
+bake = {
+  lib = bake.lib;
+  registry = "ghcr.io/you/your-labs";
+};
+```
+
+For every system, `mkFlake` provides:
+
+- `packages.<system>.<kind>-<entry>-<environment>`
   ([`mkPackages`](#flake-outputs)). Each entry's derivation has
   `contentName` and `contentTitle`, its name and title on the platform
   in that environment (`[STAGING] Foo`), and a playground's has
   `manifest`, what its manifest.yaml holds: `nix eval` reads them
   without building.
+- With Bake enabled, `packages.<system>.bake-<module>` for each module's
+  `docker-bake.json`. The CLI runs Docker Buildx when the entry includes
+  this file.
 - `packages.<system>.niximiuz`: the [command line](#command-line) of
   the niximiuz the flake locks, so it always matches the library that
   builds the content. CI needs only Nix: `nix build .#niximiuz`.
-- `legacyPackages.<system>.preview { id; include; }` and `.workspace { ... }`:
+- `legacyPackages.<system>.preview { id; }` and `.workspace { id; }`:
   the on-demand environments, `<kind>-<entry>` derivations (see
   [Environments](#environments)).
 - `legacyPackages.<system>.entries`: every entry, as a list of
   `{ kind; name; }`, evaluated without building anything. The command
   line lists entries from it.
 - `legacyPackages.<system>.fingerprints`: a JSON map of every entry to
-  two hashes: `content`, of what it pushes, and `source`, of its source
-  directory (solvers and tests included). Compare two revisions' to find
+  two hashes: `content`, of what it pushes, and `source`, of its entry
+  and external source directories (solvers and tests included). Compare two revisions' to find
   the entries to preview (either changed) or release (content changed).
   Each entry's derivation carries its source directory as
   `contentSource`.
-- `checks.<system>`: every package, so `nix flake check` builds every entry.
+- `checks.<system>`: every package plus `content-names`, so `nix flake check`
+  builds every entry and checks for duplicate platform names.
 - `devShells.<system>.default`: the tools pushing takes (the niximiuz
   command line, labctl, just, jq, yq). labctl is its release binary, `labctl-bin` from
   [labx](https://github.com/sagikazarmark/labx), so the shell downloads it
@@ -112,10 +121,10 @@ imports:
 }
 ```
 
-### Composing the pipeline yourself
+### Composing the pipelines yourself
 
 For arguments that depend on `pkgs`, other outputs or another naming
-scheme, call `mkContentPipeline` and the projections directly:
+scheme, call the pipelines and projections directly:
 
 ```nix
 {
@@ -130,39 +139,20 @@ scheme, call `mkContentPipeline` and the projections directly:
       system = "aarch64-darwin";
       pkgs = nixpkgs.legacyPackages.${system};
 
-      content = niximiuz.mkContentPipeline {
-        inherit pkgs;
+      root = ./.;
+      vars.kubeVersion = "v1.34.0";
+      images = niximiuz.mkBakePipeline {
+        inherit pkgs root vars;
         bake = bake.lib;
-        root = ./.;
         registry = "ghcr.io/you/your-labs";
-        vars = {
-          # Threaded into bake moduleArgs.
-          kubeVersion = "v1.34.0";
-        };
-        # Optional: extend the manifest-side `lib` namespace. niximiuz
-        # injects `lib.hashedCover` by default; add repo-specific helpers
-        # here instead of threading them through `extraManifestArgs`.
-        # extraManifestLibExtensions = _name: _path: _env: final: prev: {
-        #   mkDefaultMachine = ...;
-        # };
-        # Optional: per-entry data exposed to templates as `@data.<key>@`.
-        # Called with `{ bakeScope }` curried in so the wiring can reach
-        # module passthru / sibling vars.nix. Compose
-        # `lib.loaders.content.mkEntryData` if the `@data.bake.*@`
-        # convention fits; otherwise return whatever shape your templates
-        # want.
-        # data = { bakeScope }: name: path: { ... };
+      };
+      content = niximiuz.mkContentPipeline {
+        inherit pkgs root vars;
+        contentOverlay = niximiuz.mkBakeOverlay images;
       };
     in {
-      # Nested surface: `content.<kind>.<entry>.<environment>` and
-      # `content.bakeFiles.<module>`. Useful for custom projections
-      # or if you want to expose a different naming scheme.
-      inherit (content) bakeScope bakeFiles playgrounds tutorials challenges trainings courses;
-
-      # Flat projection: `packages.<system>.<kind>-<entry>-<environment>`
-      # and `packages.<system>.bake-<module>`. Ready for `nix build`
-      # and `nix flake check`.
-      packages.${system} = niximiuz.mkPackages { inherit pkgs content; };
+      packages.${system} = niximiuz.mkPackages { inherit pkgs content; }
+        // images.packages;
 
       # Previews and workspaces, which packages can't enumerate. See
       # [Environments](#environments).
@@ -181,6 +171,12 @@ scheme, call `mkContentPipeline` and the projections directly:
     };
 }
 ```
+
+For an image-only repository, export just `images.packages`. To add your
+own overlay after the Bake integration, use
+`pkgs.lib.composeExtensions (niximiuz.mkBakeOverlay images) myOverlay`.
+`mkFlake` does this automatically when both `bake` and `contentOverlay`
+are set.
 
 ## Command line
 
@@ -215,7 +211,7 @@ niximiuz lab remove tutorial foo-bar    # remove it, if it exists
 `niximiuz changed [BASE] [HEAD]` prints the entries that changed
 between the merge base of the two revisions and `HEAD`, by comparing
 their fingerprints, and how: `content` (what it pushes) and `source`
-(any file in its directory, solvers and tests included). `--content`
+(any file in the entry or its external `source` trees, including tests and solvers). `--content`
 lists only content changes: what to deploy. An empty base, or one whose
 fingerprints don't build, means every entry, both ways; a revision from
 before the source fingerprint counts every source as changed. Only
@@ -226,8 +222,7 @@ scripts and CI.
 Commands that work with an entry take its environment as `-e, --env`,
 else `$NIXIMIUZ_ENV`: `push` and `remove` need one, the others
 default to staging. An environment other than live and staging is a
-workspace, or a preview with `--preview` (or `NIXIMIUZ_PREVIEW=true`),
-holding the entries `$NIXIMIUZ_INCLUDE` lists (default: this one).
+workspace, or a preview with `--preview` (or `NIXIMIUZ_PREVIEW=true`).
 They read the entry from the flake without building it where they can:
 its `contentName` and `contentTitle` and, for a playground, its
 `manifest`.
@@ -386,61 +381,79 @@ run that version's command line.
 | `lib.core` | `{ pkgs }: → core // { content = ... }` | Core primitives + content layer as `.content`. |
 | `lib.content` | `{ pkgs }: → content` | Content layer on its own (no core attached). |
 | `lib.loaders` | `{ bake, content }` | Directory-walk helpers. No `pkgs` at this layer. |
-| `lib.flake` | `{ pkgs }: → { flatten, flattenEnvironment, wrapPaths, mkPackages, mkEntries, mkFingerprints }` | Flake-output shaping. Flatten nested content into `packages.<system>.*`. |
-| `mkFlake` | `{ nixpkgs, systems ? <4 systems>, ... }: → { packages, legacyPackages, checks, devShells }` | A content repository's whole flake; the rest of the arguments go to `mkContentPipeline` (without `pkgs`). See [Usage](#usage). |
-| `mkContentPipeline` | `{ pkgs, bake, root, registry, ... }: → { bakeScope, bakeFiles, environments, forEnvironment, preview, playgrounds, tutorials, challenges, trainings, courses, vendors }` | Top-level entrypoint. |
-| `mkPackages` | `{ pkgs, content }: → { "<kind>-<entry>-<environment>" = drv; "bake-<module>" = drv; ... }` | Shorthand for `lib.flake.mkPackages`. |
+| `lib.flake` | `{ pkgs }: → { flatten, flattenEnvironment, wrapPaths, mkPackages, mkEntries, mkNameCheck, mkFingerprints }` | Flake-output shaping. Flatten nested content into `packages.<system>.*`. |
+| `mkFlake` | `{ nixpkgs, root, systems ? <4 systems>, bake ? null, ... }: → { packages, legacyPackages, checks, devShells }` | A content repository's whole flake. See [Usage](#usage). |
+| `mkContentPipeline` | `{ pkgs, root, ... }: → { environments, forEnvironment, preview, workspace, playgrounds, tutorials, challenges, trainings, courses, vendors }` | Content by entry and environment. |
+| `mkBakePipeline` | `{ pkgs, root, bake, registry, ... }: → { modules, scope, files, packages }` | Module paths, evaluated scope, Bake files and `bake-<module>` packages. |
+| `mkBakeOverlay` | `images: final: prev: { ... }` | Connects a Bake pipeline to the content scope. |
+| `mkPackages` | `{ pkgs, content }: → { "<kind>-<entry>-<environment>" = drv; ... }` | Shorthand for `lib.flake.mkPackages`. |
 | `mkEnvironmentPackages` | `{ pkgs, content }: → { "<kind>-<entry>" = drv; ... }` | The same for one environment's content, such as `content.preview { ... }`. |
 | `mkEntries` | `{ pkgs, content }: → [{ kind, name }]` | Every entry of a content pipeline, kind singular, by kind then name. Evaluates only. |
-| `mkFingerprints` | `{ pkgs, content }: → drv` | Builds a JSON object mapping `"<kind>/<entry>"` to `{ content; source; }`: SHA-256s of what the entry pushes in every named environment, and of its source directory. Two revisions' `content` differ exactly for the entries whose output changed, `source` for those with any file changed. |
+| `mkFingerprints` | `{ pkgs, content }: → drv` | Builds a JSON object mapping `"<kind>/<entry>"` to `{ content; source; }`: SHA-256s of what the entry pushes in every named environment, and of its entry and source directories. |
 | `overlays.default` | `pkgs.niximiuz` (the [command line](#command-line)), plus [labx](https://github.com/sagikazarmark/labx)'s overlay: `pkgs.labctl-bin` (labctl's release binary), `pkgs.labctl` (built from source) and `pkgs.labx` | For pushing; building content needs no extra tools. |
 | `packages.<system>.niximiuz` (`default`) | The [command line](#command-line) | `nix run github:sagikazarmark/niximiuz -- --help` |
 
 ## Pick the right layer
 
-- **Full preset**: use `mkContentPipeline`. Repo conventions baked in.
-- **Custom repo layout**: compose `lib.loaders` + `lib.content` + `lib.core` yourself. See `default.nix` for the reference composition.
+- **Full preset**: use `mkFlake` with optional Bake integration.
+- **Custom repo layout**: `lib.loaders.content.mkEntryLoaders` gives you
+  one loader per kind. Apply it to a directory to get `{ <entry> = env: drv; }`,
+  or use `mkCollectors` with the same options for `dir: env: { <entry> = drv; }`.
+  See `default.nix` for how the pipeline uses the entry-first form.
 - **Custom content shape**: `lib.content` is the most repo-neutral.
   Environments + templates + builders, no directory assumptions. Usable from
   non-standard layouts or even programmatic manifest sources.
 - **No opinions at all**: use `lib.core` directly. You get the platform
   output contract and nothing else.
 
-## `mkContentPipeline` knobs
+## Pipeline options
+
+`mkFlake` passes content options to `mkContentPipeline` and shares
+`root`, `playgroundsDir` and `vars` with the optional Bake pipeline.
+Every manifest gets `pkgs.lib` plus `lib.hashedCover` and any helpers
+added by the [content overlay](#content-overlay).
 
 ```nix
 mkContentPipeline {
-  # Required
-  pkgs, bake, root, registry,
+  inherit pkgs root;
 
-  # Common
-  defaultRoot         = "docker-image://.../rootfs:ubuntu-24-04";   # override if needed
-  environments        = { staging = { }; };                          # named environments besides live: { <id> = { accessControl ? null; }; }
-  fallbackEnvironment = "staging";                                    # where previews' and workspaces' references to entries they don't include go
+  # Optional: named environments besides live, and preview permissions
+  environments = { staging = { }; };
   previewAccessControl = { canList = [ "owner" ]; canRead = [ "anyone" ]; canStart = [ "anyone" ]; };
-  vars                = { kubeVersion = "..."; ... };                 # moduleArgs passthrough
-  data                = { bakeScope }: name: path: { ... };          # per-entry template data (@data.*@); default: empty
-  extraImageRoots     = [ ];                                         # extra dirs with bake.nix modules
+  vars = { };   # available to default.nix and the overlay
+  contentOverlay = _final: _prev: { };
 
-  # Path overrides (defaults follow the standard layout)
-  playgroundsDir, tutorialsDir, challengesDir, trainingsDir,
-  coursesDir, templatesDir,
-
-  # Escape hatches
-  extraBakeModuleArgs     = {};
-  extraBakeLibExtensions  = _final: _prev: {};
-  extraManifestLibExtensions = _name: _path: _env: _final: _prev: {}; # repo-specific manifest helpers under `lib`
-  extraManifestArgs       = _name: _path: _env: {};                  # repo-specific manifest fields
-  extraPostResolve        = { playgrounds = env: resolved: resolved; }; # per-kind manifest defaults, any of playgrounds, tutorials, ... vendors
+  # Optional path overrides: playgroundsDir, tutorialsDir, challengesDir,
+  # trainingsDir, coursesDir, vendorsDir, templatesDir
 }
 ```
 
-## Opinions `mkContentPipeline` bakes in
+### Bake integration
 
-These are the conventions `mkContentPipeline` bakes in. If yours
-differ, compose your own entrypoint from the `content/` and `loaders/`
-layers instead of using the preset.
+```nix
+mkBakePipeline {
+  inherit pkgs root;
+  bake = bake.lib;
+  registry = "ghcr.io/you/your-labs";
 
+  # Optional
+  defaultRoot = "docker-image://ghcr.io/iximiuz/labs/rootfs:ubuntu-24-04";
+  playgroundsDir = root + "/playgrounds";
+  extraImageRoots = [ ];   # each directory must exist
+  extraBakeModules = { };  # module name → path to bake.nix
+  vars = { };
+  extraBakeModuleArgs = { };
+  extraBakeLibExtensions = _final: _prev: { };
+}
+```
+
+- **Discovery**: `extraBakeModules` provides initial modules. The pipeline
+  scans `extraImageRoots` in order, then `playgroundsDir`, for
+  `<name>/bake.nix`. Later directories win for the same module name.
+- **Ownership**: `mkBakeOverlay` exposes a matching module's targets by
+  entry directory name. Only the entry whose own `bake.nix` is the selected
+  module receives `docker-bake.json`. A tutorial can reference a playground's
+  image without building it again.
 - **Platforms**: `[ "linux/amd64" ]`. Hardcoded, the platform is
   single-arch by design.
 - **Tag format**: `lib.tagTarget "path" target` tags the target
@@ -448,11 +461,55 @@ layers instead of using the preset.
   build, and sets `passthru.imageRef` for manifests. There is no moving
   tag: images don't depend on the environment, so staging, previews and live
   share them, and releasing to live pushes nothing new.
-- **Manifest lib**: every `manifest.nix` gets a `lib` attrset with
-  `lib.hashedCover` and `lib.nameOf`; repos extend it with
-  `extraManifestLibExtensions`.
-- **vars.nix sidecar**: per-entry `vars.nix` overrides (for both bake
-  modules and template `@data.bake.*@` data) picked up automatically.
+- **Bake arguments**: the scope combines the pipeline defaults, `vars` and
+  `extraBakeModuleArgs`, in that order. A module's function argument defaults
+  apply only when the scope does not supply a value.
+
+For explicit wiring, skip `mkBakeOverlay` and pass the pipeline through
+`contentOverlay = _final: _prev: { imageBuilds = images; };`. In an entry's
+`default.nix`, request `imageBuilds` and read a ref from
+`imageBuilds.scope.modules.ubuntu.targets.main.passthru.imageRef`.
+To build that module with this entry, also set
+`rootFiles."docker-bake.json" = imageBuilds.files.ubuntu;` on the builder.
+
+### Sharing image versions with Markdown
+
+Let the module own its defaults. It can import a local `vars.nix` or use
+inline defaults. To document the version that actually goes into the image,
+publish the resolved values used for the build:
+
+```nix
+# playgrounds/containerd/bake.nix
+let
+  defaults = import ./vars.nix;
+in
+{ lib, runcVersion ? defaults.runcVersion, ... }:
+let
+  vars = { inherit runcVersion; };
+in
+{
+  targets.main = lib.mkRootTarget {
+    name = "main";
+    context = lib.mkContext ./image;
+    args = lib.toBuildArgs vars;
+  };
+  passthru.vars = vars;
+}
+```
+
+`passthru.vars` is a repository convention. Opt in with an overlay to
+make `@data.bake.runcVersion@` follow the same overrides as `RUNC_VERSION`:
+
+```nix
+contentOverlay = _final: prev: {
+  data = prev.data // {
+    bake = prev.vars // (prev.bakeScope.modules.${prev.name}.passthru.vars or { });
+  };
+};
+```
+
+This exposes shared `vars` plus the values the matching module publishes.
+Other `extraBakeModuleArgs` stay private to the Bake scope.
 
 ## Environments
 
@@ -486,15 +543,26 @@ same.
   platform's API (`niximiuz push` does): `canPreview`
   defaults to `canRead`, a challenge's `canReadSolution` to the owner
   alone, and vendors drop `canStart`.
-- **References** to other entries go through `lib.nameOf kind entry` in
-  manifests and `{% nameOf "kind" "entry" %}` in pages, which give the
-  other entry's name in the same environment:
-  `lib.nameOf "playground" "foo"` is `foo-staging` on staging. A preview or
-  workspace holds only the entries it `include`s; references to
-  anything else resolve to `fallbackEnvironment` (staging).
-- **Collisions** fail evaluation: two entries of a kind with the same
-  name, or an entry whose staging name is another entry's name
-  (`foo-staging`, derived from `foo`, against a real `foo-staging`).
+- **References** are explicit platform names. Set `playground.name` to
+  the live playground's name, including any suffix assigned by the platform.
+  Staging, previews and workspaces keep that value, even if you deploy
+  both entries together. Use `@manifest.playground.name@` in Markdown.
+- **Collisions** are checked separately by `mkFlake`'s `content-names`
+  check. It compares the final names of entries of each kind across all
+  named environments, including live. Building an individual entry does
+  not evaluate its siblings. On-demand environments are outside this check.
+
+To try a tutorial and playground together, explicitly choose the other
+playground in the tutorial's manifest. For example, only `pr-6` uses the
+preview playground here:
+
+```nix
+{ env, ... }:
+{
+  title = "Getting Started with Foo";
+  playground.name = if env.id == "pr-6" then "foo-playground-pr-6" else "foo-playground";
+}
+```
 
 To share staging with a group of people, give it an access control.
 `github:<handle>` names a person; the platform's
@@ -513,22 +581,19 @@ environments.staging.accessControl =
   };
 ```
 
-Every kind gets the same lists, so a staging tutorial's playground is
-startable by everyone who can start the tutorial.
+These lists apply to the staging copies. A tutorial using a live
+playground needs that playground to grant access to its readers too.
 
 Named environments are packages (`tutorial-foo-staging`). Previews and
 workspaces have arbitrary ids, which flake outputs can't enumerate, so
 they come from functions,
-`content.preview { id = "pr-6"; include = [ { kind = "tutorial"; name = "foo"; } ]; }`
-and `content.workspace { ... }`, which differ only in access control.
+`content.preview { id = "pr-6"; }` and `content.workspace { id = "mark"; }`,
+which differ only in access control. Select the entries you want from the result.
 Expose them as above and build one entry with:
 
 ```bash
 drv=$(nix eval --raw --impure .#legacyPackages --apply '
-  lp: ((lp.${builtins.currentSystem}.preview {
-    id = "pr-6";
-    include = [ { kind = "tutorial"; name = "foo"; } ];
-  }).tutorial-foo).drvPath')
+  lp: (lp.${builtins.currentSystem}.preview { id = "pr-6"; }).tutorial-foo.drvPath')
 nix build "$drv^out"
 ```
 
@@ -554,7 +619,7 @@ You are on **@env.id@**, reading @manifest.title@ (k8s @data.bake.kubeVersion@).
 | --- | --- |
 | `env` | the environment being built: `env.id` (`live`, `staging`, `pr-6`, ...), `env.isLive` |
 | `manifest` | the entry's resolved manifest (camelCase keys, as in `manifest.nix`); on a lesson page, the lesson's |
-| `data` | what the pipeline's `data` hook returns for the entry |
+| `data` | the [content overlay](#content-overlay)'s `data` (default `{}`), or the builder's explicit `data` |
 | `course`, `module` | on course pages: the course's and (modular courses) the module's manifest |
 | `args` | inside a partial: its `key="value"` arguments |
 
@@ -585,7 +650,6 @@ needs escaping: `{{ .Values.x }}` and `${{ github.ref }}` pass through.
 | `trim s` | `s` without surrounding whitespace |
 | `trimPrefix prefix s`, `trimSuffix suffix s` | `s` without `prefix` / `suffix` |
 | `include name key="value" ...` | the partial `templates/<name>.md`, rendered |
-| `nameOf kind entry` | another entry's name in this environment (`mkContentPipeline` only), see [Environments](#environments) |
 
 Paths are relative to the page's directory (a lesson's directory, for
 course pages) and cannot leave it. File content is inserted as-is:
@@ -601,8 +665,7 @@ entry's `templates/`, then, for lesson pages, the lesson's `templates/`;
 a later directory's file wins. A partial's final newline is dropped, so
 `{% include %}` works inline. The rendering functions are also available
 directly as `content.template.{render,renderFile,partialsFrom}`;
-`render` takes extra `functions` the way `mkContentPipeline` adds
-`nameOf`.
+`render` accepts extra `functions`.
 
 ## Writing a manifest
 
@@ -622,21 +685,136 @@ directly as `content.template.{render,renderFile,partialsFrom}`;
 }
 
 # tutorials/foo/manifest.nix
-{ lib, ... }:
+{ ... }:
 {
   title = "Getting Started with Foo";
-  playground.name = lib.nameOf "playground" "foo";
+  playground.name = "foo-playground";
 }
 ```
 
 Fields available in `manifest.nix`:
-- `name` (the entry's directory name), `env` (`{ id, isLive }`), `pkgs`,
-  `bakeScope`, always provided by niximiuz.
-- `lib`, always provided by niximiuz. Built-ins currently include
-  `lib.hashedCover` and `lib.nameOf`; repos add helpers via
-  `extraManifestLibExtensions`.
-- `images`, when a bake module matches this entry, this is its
-  `targets` attrset. Authors reach content-addressed refs via
+- `name` (the entry's directory name), `env` (`{ id, isLive }`) and `pkgs`.
+- `lib`, including Nixpkgs helpers and `lib.hashedCover`.
+- With [Bake integration](#bake-integration), `bakeScope` and `images`.
+  `images` is the matching module's `targets` attrset, or `{ }` when
+  there is no match. Authors reach content-addressed refs via
   `images.<target>.passthru.imageRef`.
-- anything you injected in `extraManifestArgs` (personal defaults,
-  ...).
+- anything added to `manifestArgs` by the [content overlay](#content-overlay).
+
+## Explicit content builders
+
+Discovery accepts `manifest.nix` and `default.nix` in the same repository.
+When both exist in an entry, only `default.nix` runs. For example, adding
+this file to an existing tutorial gives the same build as `manifest.nix`
+alone:
+
+```nix
+# tutorials/getting-started/default.nix
+{ mkTutorial, manifestArgs }:
+mkTutorial {
+  source = ./.;
+  manifest = import ./manifest.nix manifestArgs;
+}
+```
+
+`source = ./.` uses the usual templates, pages and `static/` directory.
+An explicit `static` replaces that directory. Omit `source` to supply
+the parts directly, for example to package a generated download:
+
+```nix
+# tutorials/networking/default.nix
+{ mkTutorial, writeText }:
+mkTutorial {
+  manifest = {
+    title = "Networking Basics";
+    playground.name = "ubuntu";
+  };
+  body = ./index.md;  # passed through without template rendering
+  static."hosts.txt" = writeText "hosts" "127.0.0.1 localhost\n";
+}
+```
+
+The pipeline calls `default.nix` once per environment using `callPackage`.
+Ask for Nixpkgs packages by name, or for any of the manifest arguments
+above. `lib` combines `pkgs.lib` and the manifest helpers (helpers win).
+`manifestArgs` is the same set an implicit `manifest.nix` receives.
+Nested `callPackage` calls use the same scope; `pkgs.callPackage` uses
+the ordinary Nixpkgs scope.
+
+Return the directory's content derivation, using `mkTutorial`,
+`mkPlayground`, `mkChallenge`, `mkTraining`, `mkCourse` or `mkVendor`.
+The builder supplies the entry name, environment, template defaults and
+any generated root files. Set `manifest.name` to change the published slug. Course
+modules and lessons still use `manifest.nix`.
+
+The pipeline reads `contentKind`, `contentBaseName` (before environment
+suffixes), `contentName`, `contentTitle` and `contentSource` from the
+derivation without building it. Playgrounds also expose `manifest`.
+The source fingerprint always covers the discovered directory, even when
+the builder takes `body` directly. It also covers each external `source`
+directory (`contentRenderSource`) used by a named environment. A change to
+unpublished files there triggers preview and testing, but not a release.
+
+## Content overlay
+
+`mkFlake` and `mkContentPipeline` apply `contentOverlay` once per entry
+and environment. Both `manifest.nix` and `default.nix` use the resulting
+builder. Use `prev` for the builder or values you are extending and
+`final` for dependencies that should see the overlay.
+
+```nix
+contentOverlay = final: prev: {
+  lib = prev.lib // {
+    label = name: "${name}-${prev.env.id}";
+  };
+  manifestArgs = prev.manifestArgs // {
+    repoLabel = final.lib.label prev.name;
+  };
+  data = prev.data // {
+    label = final.manifestArgs.repoLabel;  # @data.label@ in Markdown
+  };
+
+  # Apply a policy to every playground, after environment transforms.
+  mkPlayground = args: prev.mkPlayground (args // {
+    postResolve = env: resolved: resolved // { base = "base-${env.id}"; };
+  });
+
+  # An optional builder that tutorials can request in default.nix.
+  mkLinuxTutorial = args: prev.mkTutorial (args // {
+    manifest = { categories = [ "linux" ]; } // args.manifest;
+  });
+};
+```
+
+`prev.kind` is singular, `prev.name` is the directory name and
+`prev.entryPath` is its path. `prev.env` exposes `id` and `isLive`.
+`prev.vars` holds the shared repository values. With Bake enabled,
+`prev.images` and `prev.bakeScope` are also available. Only the current
+kind's builder is bound. Course modules and lessons receive the course's
+`manifestArgs` plus `nodeName`.
+
+Extend `prev.rootFiles` to add generated files to the output root for
+both implicit and explicit builders. These take precedence over matching
+keys in the builder's `rootFiles`. Use an attrset when combining both.
+
+### Migrating pipeline options
+
+For `mkFlake`, replace `bake = bake.lib;` with `bake.lib = bake.lib;`
+and move `registry`, `defaultRoot`, `extraImageRoots`, `extraBakeModules`,
+`extraBakeModuleArgs` and `extraBakeLibExtensions` under `bake`. Keep
+shared `vars` at the top level. For direct `mkContentPipeline` calls,
+[compose the pipelines](#composing-the-pipelines-yourself) and use
+`images.modules`, `images.scope` and `images.files` in place of
+`content.bakeModules`, `content.bakeScope` and `content.bakeFiles`.
+
+| Removed option | Replacement inside `contentOverlay` |
+| --- | --- |
+| `extraManifestArgs` | Extend `prev.manifestArgs`; these fields are also available to `callPackage`. |
+| `extraManifestLibExtensions` | Extend `prev.lib` for manifests and packages. |
+| `data` | Set `data` to the entry's template values. An explicit builder can override them. |
+| `extraPostResolve.<kind>s` | Wrap the corresponding builder and supply `postResolve`, as above. |
+
+`vars.nix` is no longer loaded automatically. Replace `lib.loaders.bake.loadVars`
+with an explicit import in the module, and `lib.loaders.bake.mkScope` with
+`bake.lib.mkScope` (omit the `bake` argument). Replace `mkEntryData` with
+an [overlay using the module's resolved values](#sharing-image-versions-with-markdown).

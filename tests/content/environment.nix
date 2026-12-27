@@ -9,13 +9,6 @@ let
     accessControl = {
       canRead = [ "anyone" ];
     };
-    members = [
-      {
-        kind = "tutorial";
-        name = "lb";
-      }
-    ];
-    fallback = dev;
   };
 
   fails = v: !(builtins.tryEval (builtins.deepSeq v v)).success;
@@ -33,16 +26,6 @@ let
     title = "Etcd Playground";
     public = true;
     description = "A key-value store.";
-  };
-
-  names = {
-    playground = {
-      etcd = "etcd-io";
-      lb = "lb-play";
-    };
-    tutorial = {
-      lb = "lb-tutorial";
-    };
   };
 
   # 71 characters: the longest authored name.
@@ -81,16 +64,6 @@ in
   testMkEnvironmentAcceptsLongestId = {
     expr = (content.mkEnvironment { id = "pr-12345"; }).id;
     expected = "pr-12345";
-  };
-
-  testMkEnvironmentMembersNeedFallback = {
-    expr = fails (
-      content.mkEnvironment {
-        id = "pr-6";
-        members = [ ];
-      }
-    );
-    expected = true;
   };
 
   testView = {
@@ -156,6 +129,11 @@ in
   testResolveManifestNameDefaults = {
     expr = (resolve dev { title = "Etcd Playground"; }).name;
     expected = "etcd-dir-dev";
+  };
+
+  testResolveManifestPreservesExplicitPlayground = {
+    expr = (resolve preview { playground.name = "etcd-io-staging"; }).playground.name;
+    expected = "etcd-io-staging";
   };
 
   testResolveManifestNoTitle = {
@@ -245,89 +223,4 @@ in
     };
   };
 
-  # ---------- nameOf ----------
-
-  testNameOfLive = {
-    expr = e.nameOf names live "playground" "etcd";
-    expected = "etcd-io";
-  };
-
-  testNameOfDev = {
-    expr = e.nameOf names dev "playground" "etcd";
-    expected = "etcd-io-dev";
-  };
-
-  # Preview members resolve to the preview...
-  testNameOfPreviewMember = {
-    expr = e.nameOf names preview "tutorial" "lb";
-    expected = "lb-tutorial-pr-6";
-  };
-
-  # ... everything else to the fallback, even with the same entry name.
-  testNameOfPreviewFallback = {
-    expr = e.nameOf names preview "playground" "lb";
-    expected = "lb-play-dev";
-  };
-
-  testNameOfUnknownEntry = {
-    expr = fails (e.nameOf names dev "playground" "nope");
-    expected = true;
-  };
-
-  testNameOfUnknownKind = {
-    expr = fails (e.nameOf names dev "playgrounds" "etcd");
-    expected = true;
-  };
-
-  # ---------- checkUnique ----------
-
-  testCheckUniqueOk = {
-    expr = e.checkUnique names dev "playground" "etcd";
-    expected = true;
-  };
-
-  testCheckUniqueSameName = {
-    expr = fails (
-      e.checkUnique {
-        tutorial = {
-          a = "foo-bar";
-          b = "foo-bar";
-        };
-      } live "tutorial" "a"
-    );
-    expected = true;
-  };
-
-  # foo-bar's dev copy would be foo-bar-dev, a real tutorial.
-  testCheckUniqueDerivedNameTaken = {
-    expr = fails (
-      e.checkUnique {
-        tutorial = {
-          a = "foo-bar";
-          b = "foo-bar-dev";
-        };
-      } dev "tutorial" "a"
-    );
-    expected = true;
-  };
-
-  # Live has no suffix to clash with.
-  testCheckUniqueDerivedNameLiveOk = {
-    expr = e.checkUnique {
-      tutorial = {
-        a = "foo-bar";
-        b = "foo-bar-dev";
-      };
-    } live "tutorial" "a";
-    expected = true;
-  };
-
-  # Kinds are separate namespaces.
-  testCheckUniqueAcrossKinds = {
-    expr = e.checkUnique {
-      tutorial.a = "foo-bar";
-      playground.a = "foo-bar";
-    } live "tutorial" "a";
-    expected = true;
-  };
 }
