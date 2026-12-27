@@ -11,8 +11,7 @@
 # buildx for images.
 #
 # --preview pushes a preview (pr-12): anyone with the link, out of
-# listings. References to the entries NIXIMIUZ_INCLUDE lists resolve to
-# their previews, to staging otherwise.
+# listings. References use the platform names given in the manifest.
 #
 # Prints the entry's page URL, or with -o json what `show` prints.
 # Progress goes to stderr.
@@ -22,7 +21,6 @@
 # @flag --preview $NIXIMIUZ_PREVIEW  The environment is a preview (pr-12), not a workspace
 # @flag --create  Create the entry on the platform if it doesn't exist
 # @option -o --output[=url|json] <FORMAT>  Output format: the page URL, or what `show` prints
-# @env NIXIMIUZ_INCLUDE  JSON [{kind, name}, ...]: the entries an on-demand environment holds
 push() {
   local kind=$argc_kind name=$argc_name env=${argc_env:-} create=${argc_create:-0}
   require_writable "$env"

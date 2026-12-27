@@ -4,7 +4,7 @@ template rendering, per-environment output, and integration testing via
 `labctl`.
 
 You are on the **`@env.id@`** environment, filled in by the pipeline when it
-rendered this body. Your playground is `{% nameOf "playground" "niximiuz-example" %}`.
+rendered this body. Your playground is `@manifest.playground.name@`.
 
 ## The task
 

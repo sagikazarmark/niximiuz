@@ -12,7 +12,6 @@
 # @arg kind[playground|tutorial|challenge|course|training|vendor]  Only entries of this kind
 # @option -e --env $NIXIMIUZ_ENV <ENV>  Environment for titles (default: staging)
 # @flag --preview $NIXIMIUZ_PREVIEW  The environment is a preview (pr-12), not a workspace
-# @env NIXIMIUZ_INCLUDE  JSON [{kind, name}, ...]: the entries an on-demand environment holds
 entries() {
   local env=${argc_env:-staging} selected
   env_preview "$env"

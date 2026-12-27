@@ -20,9 +20,6 @@
       environments ? {
         staging = { };
       },
-      # The named environment that on-demand environments (previews and
-      # workspaces) refer to for entries they don't include.
-      fallbackEnvironment ? "staging",
       # The access control previews impose (anyone with the link, out of
       # listings). Workspaces impose none: like staging, they stay private.
       previewAccessControl ? {
@@ -102,27 +99,15 @@
       }
       // builtins.mapAttrs (id: opts: content.mkEnvironment (opts // { inherit id; })) environments;
 
-      # mkOnDemand: an environment built on request rather than as a
-      # package. `include` lists the entries published in it
-      # ([ { kind = "tutorial"; name = "foo"; } ], kinds singular);
-      # references to anything else resolve to fallbackEnvironment. null
-      # publishes everything in it.
+      # On-demand environments are addressed by id. Callers select which
+      # entries to build or push from the resulting set.
       mkOnDemand =
         what: accessControl:
-        {
-          id,
-          include ? null,
-        }:
+        { id }:
         if namedEnvironments ? ${id} then
           throw "${what}: \"${id}\" is a named environment"
         else
-          content.mkEnvironment {
-            inherit id accessControl;
-            members = include;
-            fallback =
-              namedEnvironments.${fallbackEnvironment}
-                or (throw "${what}: the fallback environment \"${fallbackEnvironment}\" is not a named environment");
-          };
+          content.mkEnvironment { inherit id accessControl; };
 
       # ---------- images ----------
 
@@ -248,9 +233,6 @@
           let
             prev = {
               inherit (core) hashedCover;
-              # `lib.nameOf "playground" "foo"`: the published name of
-              # another entry in this environment.
-              nameOf = env.nameOf names e;
             };
           in
           prev // (extraManifestLibExtensions name path e final prev)
@@ -263,25 +245,9 @@
         extras = extraManifestArgs;
       };
 
-      templateFunctions = e: {
-        # `{% nameOf "playground" "foo" %}`
-        nameOf = {
-          params = [
-            "string"
-            "string"
-          ];
-          fn = a: env.nameOf names e (builtins.elemAt a 0) (builtins.elemAt a 1);
-        };
-      };
-
       collectors = loaders.content.mkCollectors {
         perKind = builtins.mapAttrs buildWithHook kinds;
-        inherit
-          core
-          manifestArgs
-          templateFunctions
-          contentOverlay
-          ;
+        inherit core manifestArgs contentOverlay;
         templateDirs = loaders.content.mkTemplateDirs { globals = [ templatesDir ]; };
         data = data { inherit bakeScope; };
         extraRootFiles =
@@ -292,30 +258,16 @@
             { };
       };
 
-      # Read authored names before checking uniqueness: checkUnique itself
-      # needs the name table. Only force the metadata, never the build.
-      entriesFor = e: builtins.mapAttrs (kind: k: collectors.${kind} k.dir e) kinds;
-      namedEntries = builtins.mapAttrs (_: entriesFor) namedEnvironments;
-      names = builtins.mapAttrs (_: builtins.mapAttrs (_: drv: drv.contentBaseName)) namedEntries.live;
-
-      checkedEntries =
-        e: entries:
-        lib.mapAttrs' (
-          kind: byName:
-          lib.nameValuePair "${kind}s" (
-            builtins.mapAttrs (entry: drv: builtins.seq (env.checkUnique names e kind entry) drv) byName
-          )
-        ) entries;
-
-      forEnvironment = e: checkedEntries e (entriesFor e);
-      builtByEnvironment = builtins.mapAttrs (id: checkedEntries namedEnvironments.${id}) namedEntries;
+      forEnvironment =
+        e: lib.mapAttrs' (kind: k: lib.nameValuePair "${kind}s" (collectors.${kind} k.dir e)) kinds;
+      builtByEnvironment = builtins.mapAttrs (_: forEnvironment) namedEnvironments;
 
       # { <entry> = { <environment> = drv; }; } for one kind.
       byEntry =
         kind:
         builtins.mapAttrs (
           entry: _: builtins.mapAttrs (_: built: built."${kind}s".${entry}) builtByEnvironment
-        ) namedEntries.live.${kind};
+        ) builtByEnvironment.live."${kind}s";
     in
     {
       bakeModules = modules;
@@ -324,12 +276,12 @@
 
       environments = namedEnvironments;
 
-      # preview { id = "pr-6"; include = [ { kind; name; } ... ]; }: every
+      # preview { id = "pr-6"; }: every
       # entry built for a pull request preview, shaped like
       # `forEnvironment`'s result. Anyone with the link can see it.
       preview = args: forEnvironment (mkOnDemand "preview" previewAccessControl args);
 
-      # workspace { id = "mark"; include = [ ... ]; }: the same for a
+      # workspace { id = "mark"; }: the same for a
       # private working copy, such as one person's. Access is as authored,
       # owner-only by default, as on staging.
       workspace = args: forEnvironment (mkOnDemand "workspace" null args);

@@ -67,7 +67,6 @@ env:
   # A preview builds under the preview's names; a run by hand on pr-<n>
   # tests that pull request's preview.
   NIXIMIUZ_PREVIEW: ${{ (inputs.preview || startsWith(inputs.env, 'pr-')) && 'true' || '' }}
-  NIXIMIUZ_INCLUDE: ${{ inputs.preview && inputs.entries || '' }}
   # A repository without free tier content sets the repository variable
   # NIXIMIUZ_FREE_TIER to false: then only premium is tested.
   NIXIMIUZ_FREE_TIER: ${{ vars.NIXIMIUZ_FREE_TIER }}

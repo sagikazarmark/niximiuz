@@ -6,8 +6,7 @@
 # live and staging are the flake's named environments: packages
 # <kind>-<name>-<env>. Any other environment is built on demand from
 # legacyPackages: a preview when NIXIMIUZ_PREVIEW=true, a private
-# workspace otherwise, holding the entries NIXIMIUZ_INCLUDE lists (JSON:
-# [{"kind": "tutorial", "name": "foo"}, ...], default: this entry).
+# workspace otherwise.
 
 # entry_check KIND NAME: fail unless NAME can name an entry, so it is safe
 # in a flake attribute path.
@@ -22,10 +21,9 @@ entry_check() {
 # derivation of every entry ENTRIES lists (JSON [{kind, name}, ...]) in
 # ENV and print the results as a JSON array, in the same order: null for
 # an entry the flake doesn't have. One evaluation for them all; nothing
-# is built. An on-demand environment holds NIXIMIUZ_INCLUDE, else
-# ENTRIES.
+# is built.
 entries_eval() {
-  local env=$1 entries=$2 apply=$3 build=named include=
+  local env=$1 entries=$2 apply=$3 build=named
 
   case "$env" in
     live | staging) ;;
@@ -34,12 +32,11 @@ entries_eval() {
       if [[ "${NIXIMIUZ_PREVIEW:-}" == true ]]; then
         build=preview
       fi
-      include="${NIXIMIUZ_INCLUDE:-$entries}"
       ;;
   esac
 
   # Values go through the environment, not spliced into the expression.
-  ENTRY_BUILD="$build" ENTRY_ENV="$env" ENTRY_INCLUDE="${include:-[]}" ENTRY_ENTRIES="$entries" \
+  ENTRY_BUILD="$build" ENTRY_ENV="$env" ENTRY_ENTRIES="$entries" \
     nix eval --json --impure --no-write-lock-file .#. --apply "
       flake:
       let
@@ -50,10 +47,7 @@ entries_eval() {
           if build == \"named\" then
             flake.packages.@system@
           else
-            flake.legacyPackages.@system@.\${build} {
-              id = env;
-              include = builtins.fromJSON (getEnv \"ENTRY_INCLUDE\");
-            };
+            flake.legacyPackages.@system@.\${build} { id = env; };
         attr = e: if build == \"named\" then \"\${e.kind}-\${e.name}-\${env}\" else \"\${e.kind}-\${e.name}\";
       in
       map (e: if packages ? \${attr e} then ($apply) packages.\${attr e} else null)
@@ -63,8 +57,7 @@ entries_eval() {
 
 # entry_eval KIND NAME ENV APPLY: apply APPLY, a Nix function, to the
 # entry's derivation in ENV and print the result as JSON. Evaluates only:
-# nothing is built. Fails when the flake has no such entry. An on-demand
-# environment holds NIXIMIUZ_INCLUDE, else this entry.
+# nothing is built. Fails when the flake has no such entry.
 entry_eval() {
   local kind=$1 name=$2 env=$3 apply=$4 result
   entry_check "$kind" "$name" || return 1

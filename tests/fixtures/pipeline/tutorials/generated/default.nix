@@ -11,7 +11,7 @@ mkGuide {
     writeText "example" (
       lib.concatStringsSep ":" [
         env.id
-        (lib.nameOf "playground" "etcd")
+        lib.examplePlayground
       ]
     )
   ) { };

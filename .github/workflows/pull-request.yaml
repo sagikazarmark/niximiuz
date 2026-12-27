@@ -100,7 +100,7 @@ jobs:
           # shows them, or as staging does when there is none (a build
           # checks the staging variant).
           if [[ "$PREVIEW" == true ]]; then
-            jobs=$(NIXIMIUZ_INCLUDE=$matrix niximiuz entries -o json --entries "$matrix" --env "$PREVIEW_ID" --preview)
+            jobs=$(niximiuz entries -o json --entries "$matrix" --env "$PREVIEW_ID" --preview)
           else
             jobs=$(niximiuz entries -o json --entries "$matrix" --env staging)
           fi
@@ -218,9 +218,6 @@ jobs:
         env:
           IXIMIUZ_SESSION_ID: ${{ secrets.IXIMIUZ_SESSION_ID }}
           IXIMIUZ_ACCESS_TOKEN: ${{ secrets.IXIMIUZ_ACCESS_TOKEN }}
-          # Everything this PR previews: references between these entries
-          # resolve to their previews, references to anything else to staging.
-          NIXIMIUZ_INCLUDE: ${{ needs.detect.outputs.matrix }}
         # --create: the first run of the pull request creates the preview.
         run: |
           RESULT="$RUNNER_TEMP/$RESULT_FILE"
@@ -248,8 +245,7 @@ jobs:
           path: ${{ runner.temp }}/${{ env.RESULT_FILE }}
           retention-days: 7
 
-  # After every preview is up: a tutorial's tests can run on a playground
-  # preview from the same PR. A job per session, one at a time.
+  # Test the selected entries after all previews are up.
   test:
     name: Test
     needs: [detect, preview]

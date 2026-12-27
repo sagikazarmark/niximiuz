@@ -5,11 +5,11 @@
 #                            (mkPackages), and niximiuz, the command line
 #                            of the niximiuz this flake locks (for CI:
 #                            `nix build .#niximiuz`)
-#   legacyPackages.<system>  preview { id; include; } and workspace { ... }
+#   legacyPackages.<system>  preview { id; } and workspace { id; }
 #                            (on-demand environments, mkEnvironmentPackages)
 #                            entries (mkEntries) and fingerprints
 #                            (mkFingerprints)
-#   checks.<system>          every package
+#   checks.<system>          every package and published name uniqueness
 #   devShells.<system>       default: the tools the recipes use (tools.nix)
 #
 # Takes `nixpkgs` (the flake), optional `systems`, and every other
@@ -56,7 +56,9 @@ let
         fingerprints = flake.mkFingerprints content;
       };
 
-      checks = packages;
+      checks = packages // {
+        content-names = flake.mkNameCheck content;
+      };
 
       devShells.default = pkgs.mkShellNoCC {
         packages = import ../../tools.nix { pkgs = tools; };

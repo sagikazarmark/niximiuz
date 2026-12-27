@@ -79,6 +79,27 @@ let
       }) (builtins.attrNames (content.${kind} or { }))
     ) contentKinds;
 
+  # Only the flake check compares entries. Use actual published names
+  # across all named environments, including overrides and derived slugs.
+  mkNameCheck =
+    content:
+    let
+      copies = builtins.concatMap (
+        { kind, name }:
+        lib.mapAttrsToList (id: drv: {
+          target = "${kind}/${drv.contentName}";
+          origin = "${kind}/${name} (${id})";
+        }) content."${kind}s".${name}
+      ) (mkEntries content);
+      byTarget = builtins.groupBy (copy: copy.target) copies;
+      collisions = lib.filterAttrs (_: group: builtins.length group > 1) byTarget;
+      describe = target: group: "${target}: ${lib.concatMapStringsSep ", " (copy: copy.origin) group}";
+    in
+    if collisions != { } then
+      throw "Duplicate published names:\n${lib.concatStringsSep "\n" (lib.mapAttrsToList describe collisions)}"
+    else
+      pkgs.runCommand "niximiuz-content-names" { } "touch $out";
+
   # mkFingerprints: a derivation whose output is a JSON object mapping
   # every entry (`"<kind>/<entry>"`, kind singular) to two SHA-256s:
   #
@@ -140,6 +161,7 @@ let
 in
 {
   inherit
+    mkNameCheck
     flatten
     flattenEnvironment
     wrapPaths

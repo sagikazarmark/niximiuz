@@ -10,13 +10,7 @@
 # fits as soon as the live one does. All pure: no IO, no derivations.
 { lib }:
 let
-  inherit (builtins)
-    attrNames
-    concatStringsSep
-    isBool
-    isString
-    stringLength
-    ;
+  inherit (builtins) isBool isString stringLength;
 
   # Platform limits, and the longest environment id ("pr-99999").
   limits = {
@@ -43,19 +37,12 @@ let
   #
   #   id             "live", "staging", "pr-6", ...: lowercase letters, digits
   #                  and dashes, at most `limits.id` characters
-  #   accessControl  access control the environment imposes on the kinds
-  #                  that carry it in their files (playgrounds, courses);
+  #   accessControl  access control the environment imposes on entries;
   #                  null leaves it as authored
-  #   members        [ { kind; name; } ] entries published in this
-  #                  environment, null for all of them. References to
-  #                  other entries (`nameOf`) resolve to `fallback`.
-  #   fallback       the environment non-members are published in
   mkEnvironment =
     {
       id,
       accessControl ? null,
-      members ? null,
-      fallback ? null,
     }:
     let
       where = "mkEnvironment \"${toString id}\"";
@@ -64,16 +51,9 @@ let
       throw "${where}: the id must be lowercase letters, digits and dashes"
     else if stringLength id > limits.id then
       throw "${where}: the id is longer than ${toString limits.id} characters"
-    else if members != null && fallback == null then
-      throw "${where}: members need a fallback environment for everything else"
     else
       {
-        inherit
-          id
-          accessControl
-          members
-          fallback
-          ;
+        inherit id accessControl;
         isLive = id == "live";
       };
 
@@ -180,48 +160,6 @@ let
     in
     if kind == "vendor" then builtins.removeAttrs withPreview [ "canStart" ] else withPreview;
 
-  # The environment `kind`/`entry` is published in, seen from `env`.
-  environmentOf =
-    env: kind: entry:
-    if env.members == null || builtins.any (m: m.kind == kind && m.name == entry) env.members then
-      env
-    else
-      env.fallback;
-
-  # nameOf: the published name of another entry, seen from `env`. `names`
-  # is the authored name of every entry: { <kind> = { <entry> = name; }; }.
-  nameOf =
-    names: env: kind: entry:
-    let
-      byKind =
-        names.${kind}
-          or (throw "nameOf: unknown kind \"${kind}\" (have: ${concatStringsSep ", " (attrNames names)})");
-      name =
-        byKind.${entry}
-          or (throw "nameOf: no ${kind} \"${entry}\" (have: ${concatStringsSep ", " (attrNames byKind)})");
-    in
-    deriveName (environmentOf env kind entry) name;
-
-  # checkUnique: whether `entry`'s name in `env` is its own among the
-  # `kind` entries of `names`: no other entry has the same authored name,
-  # and no other entry's authored name is what `env` turns this one into
-  # (foo-staging, published from foo, against a real foo-staging).
-  checkUnique =
-    names: env: kind: entry:
-    let
-      byKind = names.${kind};
-      own = byKind.${entry};
-      published = deriveName env own;
-      others = builtins.filter (e: e != entry) (attrNames byKind);
-      sameName = lib.findFirst (e: byKind.${e} == own) null others;
-      takenName = lib.findFirst (e: byKind.${e} == published) null others;
-    in
-    if sameName != null then
-      throw "${kind} ${entry}: ${kind} ${sameName} has the same name, \"${own}\""
-    else if takenName != null then
-      throw "${kind} ${entry}: its ${env.id} name \"${published}\" is the name of ${kind} ${takenName}"
-    else
-      true;
 in
 {
   inherit
@@ -235,8 +173,5 @@ in
     defaultAccessControl
     accessControlFor
     apiAccessControl
-    environmentOf
-    nameOf
-    checkUnique
     ;
 }

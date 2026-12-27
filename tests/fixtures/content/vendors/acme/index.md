@@ -1,1 +1,1 @@
-Play on {% nameOf "playground" "etcd" %} (@env.id@).
+Play on etcd-io (@env.id@).

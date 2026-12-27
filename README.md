@@ -62,7 +62,7 @@ That gives, for every system:
 - `packages.<system>.niximiuz`: the [command line](#command-line) of
   the niximiuz the flake locks, so it always matches the library that
   builds the content. CI needs only Nix: `nix build .#niximiuz`.
-- `legacyPackages.<system>.preview { id; include; }` and `.workspace { ... }`:
+- `legacyPackages.<system>.preview { id; }` and `.workspace { id; }`:
   the on-demand environments, `<kind>-<entry>` derivations (see
   [Environments](#environments)).
 - `legacyPackages.<system>.entries`: every entry, as a list of
@@ -74,7 +74,8 @@ That gives, for every system:
   the entries to preview (either changed) or release (content changed).
   Each entry's derivation carries its source directory as
   `contentSource`.
-- `checks.<system>`: every package, so `nix flake check` builds every entry.
+- `checks.<system>`: every package plus `content-names`, so `nix flake check`
+  builds every entry and checks for duplicate platform names.
 - `devShells.<system>.default`: the tools pushing takes (the niximiuz
   command line, labctl, just, jq, yq). labctl is its release binary, `labctl-bin` from
   [labx](https://github.com/sagikazarmark/labx), so the shell downloads it
@@ -226,8 +227,7 @@ scripts and CI.
 Commands that work with an entry take its environment as `-e, --env`,
 else `$NIXIMIUZ_ENV`: `push` and `remove` need one, the others
 default to staging. An environment other than live and staging is a
-workspace, or a preview with `--preview` (or `NIXIMIUZ_PREVIEW=true`),
-holding the entries `$NIXIMIUZ_INCLUDE` lists (default: this one).
+workspace, or a preview with `--preview` (or `NIXIMIUZ_PREVIEW=true`).
 They read the entry from the flake without building it where they can:
 its `contentName` and `contentTitle` and, for a playground, its
 `manifest`.
@@ -386,7 +386,7 @@ run that version's command line.
 | `lib.core` | `{ pkgs }: → core // { content = ... }` | Core primitives + content layer as `.content`. |
 | `lib.content` | `{ pkgs }: → content` | Content layer on its own (no core attached). |
 | `lib.loaders` | `{ bake, content }` | Directory-walk helpers. No `pkgs` at this layer. |
-| `lib.flake` | `{ pkgs }: → { flatten, flattenEnvironment, wrapPaths, mkPackages, mkEntries, mkFingerprints }` | Flake-output shaping. Flatten nested content into `packages.<system>.*`. |
+| `lib.flake` | `{ pkgs }: → { flatten, flattenEnvironment, wrapPaths, mkPackages, mkEntries, mkNameCheck, mkFingerprints }` | Flake-output shaping. Flatten nested content into `packages.<system>.*`. |
 | `mkFlake` | `{ nixpkgs, systems ? <4 systems>, ... }: → { packages, legacyPackages, checks, devShells }` | A content repository's whole flake; the rest of the arguments go to `mkContentPipeline` (without `pkgs`). See [Usage](#usage). |
 | `mkContentPipeline` | `{ pkgs, bake, root, registry, ... }: → { bakeScope, bakeFiles, environments, forEnvironment, preview, playgrounds, tutorials, challenges, trainings, courses, vendors }` | Top-level entrypoint. |
 | `mkPackages` | `{ pkgs, content }: → { "<kind>-<entry>-<environment>" = drv; "bake-<module>" = drv; ... }` | Shorthand for `lib.flake.mkPackages`. |
@@ -416,7 +416,6 @@ mkContentPipeline {
   # Common
   defaultRoot         = "docker-image://.../rootfs:ubuntu-24-04";   # override if needed
   environments        = { staging = { }; };                          # named environments besides live: { <id> = { accessControl ? null; }; }
-  fallbackEnvironment = "staging";                                    # where previews' and workspaces' references to entries they don't include go
   previewAccessControl = { canList = [ "owner" ]; canRead = [ "anyone" ]; canStart = [ "anyone" ]; };
   vars                = { kubeVersion = "..."; ... };                 # moduleArgs passthrough
   data                = { bakeScope }: name: path: { ... };          # per-entry template data (@data.*@); default: empty
@@ -450,7 +449,7 @@ layers instead of using the preset.
   tag: images don't depend on the environment, so staging, previews and live
   share them, and releasing to live pushes nothing new.
 - **Manifest lib**: every `manifest.nix` gets a `lib` attrset with
-  `lib.hashedCover` and `lib.nameOf`; repos extend it with
+  `lib.hashedCover`; repos extend it with
   `extraManifestLibExtensions`.
 - **vars.nix sidecar**: per-entry `vars.nix` overrides (for both bake
   modules and template `@data.bake.*@` data) picked up automatically.
@@ -487,15 +486,26 @@ same.
   platform's API (`niximiuz push` does): `canPreview`
   defaults to `canRead`, a challenge's `canReadSolution` to the owner
   alone, and vendors drop `canStart`.
-- **References** to other entries go through `lib.nameOf kind entry` in
-  manifests and `{% nameOf "kind" "entry" %}` in pages, which give the
-  other entry's name in the same environment:
-  `lib.nameOf "playground" "foo"` is `foo-staging` on staging. A preview or
-  workspace holds only the entries it `include`s; references to
-  anything else resolve to `fallbackEnvironment` (staging).
-- **Collisions** fail evaluation: two entries of a kind with the same
-  name, or an entry whose staging name is another entry's name
-  (`foo-staging`, derived from `foo`, against a real `foo-staging`).
+- **References** are explicit platform names. Set `playground.name` to
+  the live playground's name, including any suffix assigned by the platform.
+  Staging, previews and workspaces keep that value, even if you deploy
+  both entries together. Use `@manifest.playground.name@` in Markdown.
+- **Collisions** are checked separately by `mkFlake`'s `content-names`
+  check. It compares the final names of entries of each kind across all
+  named environments, including live. Building an individual entry does
+  not evaluate its siblings. On-demand environments are outside this check.
+
+To try a tutorial and playground together, explicitly choose the other
+playground in the tutorial's manifest. For example, only `pr-6` uses the
+preview playground here:
+
+```nix
+{ env, ... }:
+{
+  title = "Getting Started with Foo";
+  playground.name = if env.id == "pr-6" then "foo-playground-pr-6" else "foo-playground";
+}
+```
 
 To share staging with a group of people, give it an access control.
 `github:<handle>` names a person; the platform's
@@ -514,22 +524,19 @@ environments.staging.accessControl =
   };
 ```
 
-Every kind gets the same lists, so a staging tutorial's playground is
-startable by everyone who can start the tutorial.
+These lists apply to the staging copies. A tutorial using a live
+playground needs that playground to grant access to its readers too.
 
 Named environments are packages (`tutorial-foo-staging`). Previews and
 workspaces have arbitrary ids, which flake outputs can't enumerate, so
 they come from functions,
-`content.preview { id = "pr-6"; include = [ { kind = "tutorial"; name = "foo"; } ]; }`
-and `content.workspace { ... }`, which differ only in access control.
+`content.preview { id = "pr-6"; }` and `content.workspace { id = "mark"; }`,
+which differ only in access control. Select the entries you want from the result.
 Expose them as above and build one entry with:
 
 ```bash
 drv=$(nix eval --raw --impure .#legacyPackages --apply '
-  lp: ((lp.${builtins.currentSystem}.preview {
-    id = "pr-6";
-    include = [ { kind = "tutorial"; name = "foo"; } ];
-  }).tutorial-foo).drvPath')
+  lp: (lp.${builtins.currentSystem}.preview { id = "pr-6"; }).tutorial-foo.drvPath')
 nix build "$drv^out"
 ```
 
@@ -586,7 +593,6 @@ needs escaping: `{{ .Values.x }}` and `${{ github.ref }}` pass through.
 | `trim s` | `s` without surrounding whitespace |
 | `trimPrefix prefix s`, `trimSuffix suffix s` | `s` without `prefix` / `suffix` |
 | `include name key="value" ...` | the partial `templates/<name>.md`, rendered |
-| `nameOf kind entry` | another entry's name in this environment (`mkContentPipeline` only), see [Environments](#environments) |
 
 Paths are relative to the page's directory (a lesson's directory, for
 course pages) and cannot leave it. File content is inserted as-is:
@@ -602,8 +608,7 @@ entry's `templates/`, then, for lesson pages, the lesson's `templates/`;
 a later directory's file wins. A partial's final newline is dropped, so
 `{% include %}` works inline. The rendering functions are also available
 directly as `content.template.{render,renderFile,partialsFrom}`;
-`render` takes extra `functions` the way `mkContentPipeline` adds
-`nameOf`.
+`render` accepts extra `functions`.
 
 ## Writing a manifest
 
@@ -623,18 +628,18 @@ directly as `content.template.{render,renderFile,partialsFrom}`;
 }
 
 # tutorials/foo/manifest.nix
-{ lib, ... }:
+{ ... }:
 {
   title = "Getting Started with Foo";
-  playground.name = lib.nameOf "playground" "foo";
+  playground.name = "foo-playground";
 }
 ```
 
 Fields available in `manifest.nix`:
 - `name` (the entry's directory name), `env` (`{ id, isLive }`), `pkgs`,
   `bakeScope`, always provided by niximiuz.
-- `lib`, always provided by niximiuz. Built-ins currently include
-  `lib.hashedCover` and `lib.nameOf`; repos add helpers via
+- `lib`, always provided by niximiuz. It includes
+  `lib.hashedCover`; repos add helpers via
   `extraManifestLibExtensions`.
 - `images`, when a bake module matches this entry, this is its
   `targets` attrset. Authors reach content-addressed refs via
@@ -664,11 +669,11 @@ the parts directly, for example to package a generated download:
 
 ```nix
 # tutorials/networking/default.nix
-{ mkTutorial, lib, writeText }:
+{ mkTutorial, writeText }:
 mkTutorial {
   manifest = {
     title = "Networking Basics";
-    playground.name = lib.nameOf "playground" "ubuntu";
+    playground.name = "ubuntu";
   };
   body = ./index.md;  # passed through without template rendering
   static."hosts.txt" = writeText "hosts" "127.0.0.1 localhost\n";

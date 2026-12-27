@@ -9,7 +9,6 @@
 # @arg name!  Entry name (its directory)
 # @option -e --env $NIXIMIUZ_ENV <ENV>  Environment: a workspace or a preview id
 # @flag --preview $NIXIMIUZ_PREVIEW  The environment is a preview (pr-12), not a workspace
-# @env NIXIMIUZ_INCLUDE  JSON [{kind, name}, ...]: the entries the environment holds
 remove() {
   local kind=$argc_kind name=$argc_name env=${argc_env:-}
   env_preview "$env"

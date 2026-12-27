@@ -14,7 +14,7 @@
   # Every entry under playgrounds/, tutorials/, challenges/, ... surfaces
   # as packages.<system>.<kind>-<entry>-<environment> without touching
   # this file. legacyPackages holds the on-demand environments
-  # (`preview { id; include; }`, `workspace { ... }`), which `just build`
+  # (`preview { id; }`, `workspace { id; }`), which `just build`
   # uses for ids other than live and staging, and the fingerprints
   # `niximiuz changed` compares. devShells.default has the recipes' tools,
   # like devenv.nix. `nix flake check` builds every entry.

@@ -1,4 +1,4 @@
-# Exercise discovery, cross-references and publication through the real
+# Exercise discovery, entry isolation and publication through the real
 # pipeline. Stub just the external bake library, not the content builders.
 { pkgs }:
 let
@@ -15,6 +15,9 @@ let
             modules = builtins.mapAttrs (_: file: import file { }) modules;
           };
           mkBakeFile = module: pkgs.writeText "bake.json" (builtins.toJSON module);
+        };
+        extraManifestLibExtensions = _name: _path: _env: _final: _prev: {
+          examplePlayground = "etcd-io";
         };
         contentOverlay = _final: prev: {
           mkGuide =
@@ -34,21 +37,23 @@ let
     );
   explicit = pipeline { };
   mixed = pipeline { tutorialsDir = ./fixtures/content/tutorials; };
-  preview = mixed.preview {
-    id = "pr-6";
-    include = [
-      {
-        kind = "tutorial";
-        name = "lb";
-      }
-    ];
-  };
+  preview = mixed.preview { id = "pr-6"; };
+  workspace = (pipeline { environments = { }; }).workspace { id = "mark"; };
   generated = explicit.tutorials.generated.live;
   playground = preview.playgrounds.etcd;
   fingerprints = flake.mkFingerprints explicit;
+  # Live names are distinct, but both entries would push to the same
+  # staging slug. Only the separate repository check should reject it.
   collision = pipeline {
     contentOverlay = _final: prev: {
-      mkGuide = args: prev.mkTutorial (args // { manifest.name = "lb-tutorial"; });
+      mkGuide =
+        args:
+        prev.mkTutorial (
+          args
+          // {
+            manifest.name = if prev.env.isLive then "generated" else "lb-tutorial";
+          }
+        );
     };
   };
   wrongKind = pipeline {
@@ -57,11 +62,27 @@ let
     };
   };
 in
-assert !(builtins.tryEval collision.tutorials.lb.live.contentName).success;
+assert !(builtins.tryEval (flake.mkNameCheck collision)).success;
+assert (builtins.tryEval (flake.mkNameCheck explicit)).success;
+assert
+  !(builtins.tryEval (
+    flake.mkNameCheck {
+      tutorials.a.staging.contentName = "foo-staging";
+      tutorials.b.live.contentName = "foo-staging";
+    }
+  )).success;
+assert
+  (builtins.tryEval (
+    flake.mkNameCheck {
+      tutorials.a.live.contentName = "same-slug";
+      playgrounds.b.live.contentName = "same-slug";
+    }
+  )).success;
 assert !(builtins.tryEval wrongKind.tutorials.generated.live.contentName).success;
+assert wrongKind.tutorials.lb.live.drvPath == explicit.tutorials.lb.live.drvPath;
 assert explicit.tutorials.lb.staging.drvPath == mixed.tutorials.lb.staging.drvPath;
-assert explicit.playgrounds.etcd.live.manifest.description == "lb-tutorial";
-assert playground.manifest.description == "lb-tutorial-pr-6";
+assert workspace.tutorials.lb.contentName == "lb-tutorial-mark";
+assert playground.manifest.name == "etcd-io-pr-6";
 assert playground.manifest.base == "base-pr-6";
 assert playground.manifest.playground.accessControl.canStart == [ "anyone" ];
 assert preview.tutorials.lb.contentKind == "tutorial";
@@ -73,11 +94,14 @@ pkgs.runCommand "niximiuz-integration-pipeline"
   {
     inherit generated playground fingerprints;
     tutorial = preview.tutorials.lb;
+    workspaceTutorial = workspace.tutorials.lb;
     nativeBuildInputs = [ pkgs.jq ];
   }
   ''
-    grep -q 'Play on etcd-io-staging (pr-6)' "$tutorial/content/index.md"
-    grep -q 'name: etcd-io-staging' "$tutorial/content/index.md"
+    grep -q 'Play on etcd-io (pr-6)' "$tutorial/content/index.md"
+    grep -q 'name: etcd-io$' "$tutorial/content/index.md"
+    grep -q 'Play on etcd-io (mark)' "$workspaceTutorial/content/index.md"
+    grep -q 'name: etcd-io$' "$workspaceTutorial/content/index.md"
     test "$(cat "$tutorial/.content-name")" = lb-tutorial-pr-6
     test "$(cat "$playground/note")" = 'keep me'
     test "$(cat "$playground/content/__static__/instructions.txt")" = 'Start etcd'

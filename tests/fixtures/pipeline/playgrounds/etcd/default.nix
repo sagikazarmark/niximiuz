@@ -1,6 +1,5 @@
 {
   mkPlayground,
-  lib,
   images,
   writeText,
 }:
@@ -9,7 +8,6 @@ mkPlayground {
   manifest = {
     name = "etcd-io";
     title = "Etcd Playground";
-    description = lib.nameOf "tutorial" "lb";
     playground.machines = [ { name = images.main; } ];
   };
   static."instructions.txt" = writeText "instructions" "Start etcd";

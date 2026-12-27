@@ -59,8 +59,7 @@ let
   label =
     kind: "content.mk${lib.toUpper (builtins.substring 0 1 kind)}${builtins.substring 1 (-1) kind}";
 
-  # Keep the authored slug independent of resolution: nameOf and collision
-  # checks read it even when two manifests reference one another.
+  # Expose both the authored slug and the published name without building.
   withContent =
     kind: args: resolved: drv:
     drv

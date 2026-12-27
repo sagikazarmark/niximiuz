@@ -1,7 +1,4 @@
-{
-  lib,
-  ...
-}:
+{ ... }:
 {
   name = "niximiuz-example-a4a18654";
   title = "Niximiuz Example";
@@ -13,12 +10,7 @@
   createdAt = "2026-04-22";
   updatedAt = "2026-04-22";
 
-  playground = {
-    # The playground's name in the environment being built: a preview
-    # links to the preview's playground when the pull request changes it
-    # too, and to the staging one otherwise.
-    name = lib.nameOf "playground" "niximiuz-example";
-  };
+  playground.name = "niximiuz-example-2c20ac05";
 
   tasks = {
     verify_challenge_answer = {
