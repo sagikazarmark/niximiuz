@@ -7,11 +7,13 @@ mkGuide {
       writeText,
       lib,
       env,
+      repoLabel,
     }:
     writeText "example" (
       lib.concatStringsSep ":" [
         env.id
         lib.examplePlayground
+        repoLabel
       ]
     )
   ) { };

@@ -95,10 +95,10 @@ let
       core,
       manifestArgs,
       templateDirs,
-      data,
+      data ? _name: _path: { },
       extraRootFiles ? _name: _path: { },
       templateFunctions ? _env: { },
-      contentOverlay ? _final: _prev: { },
+      contentOverlay ? null,
     }:
     builtins.mapAttrs (
       collection: flavorBuilder: baseDir:
@@ -106,10 +106,13 @@ let
         name: path:
         let
           explicit = builtins.pathExists (path + "/default.nix");
+          file = path + (if explicit then "/default.nix" else "/manifest.nix");
           rootFiles = extraRootFiles name path;
-          defaults = {
-            templateDirs = templateDirs path;
-            data = data name path;
+          entryData = data name path;
+          dirs = templateDirs path;
+          fromManifest = args: {
+            manifest = import file args;
+            source = path;
           };
         in
         env:
@@ -118,10 +121,11 @@ let
           build =
             options:
             flavorBuilder (
-              defaults
-              // {
+              {
+                templateDirs = dirs;
                 templateFunctions = templateFunctions env;
                 nodeManifestArgs = args;
+                data = entryData;
               }
               // options
               // {
@@ -129,22 +133,25 @@ let
               }
             );
         in
-        if explicit then
+        # A standalone manifest collector needs neither Nixpkgs nor a
+        # derivation contract. The preset always supplies an overlay.
+        if !explicit && contentOverlay == null then
+          build (fromManifest args // { inherit rootFiles; })
+        else
           callEntry {
             inherit
               collection
               path
+              file
               args
               build
               rootFiles
-              contentOverlay
               ;
-          }
-        else
-          build {
-            inherit rootFiles;
-            manifest = import (path + "/manifest.nix") args;
-            source = path;
+            data = entryData;
+            contentOverlay = if contentOverlay == null then (_final: _prev: { }) else contentOverlay;
+            load =
+              scope: builder:
+              if explicit then scope.callPackage file { } else scope.${builder} (fromManifest scope.manifestArgs);
           }
       ) (discoverContent core baseDir)
     ) perKind;

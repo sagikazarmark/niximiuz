@@ -112,8 +112,8 @@ You are on **@env.id@**, reading @manifest.title@ (k8s @data.bake.kubeVersion@).
 {% include "reporting-issues" what="tutorial" %}
 ````
 
-- `@path@` inserts data: `env` (`env.id`, `env.isLive`), `manifest`, `data` (from the
-  pipeline's `data` hook), and `course` / `module` on course pages. Other
+- `@path@` inserts data: `env` (`env.id`, `env.isLive`), `manifest`, `data` (from
+  `contentOverlay` or the builder), and `course` / `module` on course pages. Other
   `@...@` text, like an e-mail address, is left alone.
 - `{% ... %}` calls a function with quoted arguments. `|` pipes a result
   into the next function as its last argument.

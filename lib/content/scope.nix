@@ -1,15 +1,17 @@
-# Evaluate an explicit entry with the same dependencies in default.nix and
-# nested callPackage calls. The builder is bound to this entry and environment.
+# One scope per entry and environment, shared by manifests, default.nix
+# and nested callPackage calls.
 {
   collection,
   path,
+  file,
   args,
   build,
+  load,
+  data,
   rootFiles,
   contentOverlay,
 }:
 let
-  file = path + "/default.nix";
   pkgs = args.pkgs or (throw "${toString file}: manifestArgs must provide pkgs");
   inherit (pkgs) lib;
   kind = lib.removeSuffix "s" collection;
@@ -17,9 +19,13 @@ let
   derivation = import ./derivation.nix { inherit lib; };
 
   scopedBuilder =
-    options:
+    final: options:
     build (
-      options
+      {
+        inherit (final) data;
+        nodeManifestArgs = final.manifestArgs;
+      }
+      // options
       // {
         useNameFile = true;
         rootFiles = derivation.mergeRootFiles (toString file) (options.rootFiles or null) rootFiles;
@@ -31,18 +37,24 @@ let
       contentSource = path;
     };
 
+  # Keep the package set lazy for plain manifests. Custom manifest
+  # arguments shadow Nixpkgs packages, just like the built-in arguments.
   scope = lib.fix (
-    lib.extends contentOverlay (
-      final:
-      pkgs
-      // args
-      // {
+    final:
+    let
+      packages = pkgs // final.manifestArgs // final;
+      prev = args // {
+        inherit kind data;
+        entryPath = path;
         lib = lib // (args.lib or { });
-        manifestArgs = args;
-        ${builder} = scopedBuilder;
-        callPackage = lib.callPackageWith final;
-      }
-    )
+        manifestArgs = args // {
+          inherit (final) lib;
+        };
+        ${builder} = scopedBuilder final;
+        callPackage = lib.callPackageWith packages;
+      };
+    in
+    prev // contentOverlay packages (pkgs // prev)
   );
 in
-derivation.check { inherit kind builder file; } (scope.callPackage file { })
+derivation.check { inherit kind builder file; } (load scope builder)

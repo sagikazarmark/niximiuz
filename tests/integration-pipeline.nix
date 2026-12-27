@@ -11,15 +11,51 @@ let
         inherit root pkgs;
         registry = "example.org";
         bake = {
-          mkScope = { modules, ... }: {
-            modules = builtins.mapAttrs (_: file: import file { }) modules;
-          };
+          mkScope =
+            {
+              modules,
+              moduleArgs,
+              lib,
+            }:
+            {
+              modules = builtins.mapAttrs (
+                _: file:
+                import file (
+                  moduleArgs
+                  // {
+                    lib = pkgs.lib.fix (final: lib final { });
+                  }
+                )
+              ) modules;
+            };
           mkBakeFile = module: pkgs.writeText "bake.json" (builtins.toJSON module);
         };
-        extraManifestLibExtensions = _name: _path: _env: _final: _prev: {
-          examplePlayground = "etcd-io";
+        vars = {
+          imageName = "etcd";
+          prefix = "shared";
         };
-        contentOverlay = _final: prev: {
+        extraBakeModuleArgs.prefix = "test";
+        extraBakeLibExtensions = _final: _prev: { targetName = prefix: name: "${prefix}-${name}"; };
+        contentOverlay = final: prev: {
+          lib = prev.lib // {
+            examplePlayground = "etcd-io";
+            label = name: "${name}-${prev.env.id}";
+          };
+          manifestArgs = prev.manifestArgs // {
+            repoLabel = final.lib.label prev.name;
+          };
+          data = {
+            entry = "${prev.kind}/${baseNameOf prev.entryPath}";
+            label = final.manifestArgs.repoLabel;
+          };
+          mkPlayground =
+            args:
+            prev.mkPlayground (
+              args
+              // {
+                postResolve = env: resolved: resolved // { base = "base-${env.id}"; };
+              }
+            );
           mkGuide =
             args:
             prev.mkTutorial (
@@ -31,12 +67,15 @@ let
               }
             );
         };
-        extraPostResolve.playgrounds = env: resolved: resolved // { base = "base-${env.id}"; };
       }
       // overrides
     );
   explicit = pipeline { };
   mixed = pipeline { tutorialsDir = ./fixtures/content/tutorials; };
+  implicit = pipeline {
+    playgroundsDir = ./fixtures/content/playgrounds;
+    coursesDir = ./fixtures/overlay/courses;
+  };
   preview = mixed.preview { id = "pr-6"; };
   workspace = (pipeline { environments = { }; }).workspace { id = "mark"; };
   generated = explicit.tutorials.generated.live;
@@ -95,6 +134,7 @@ assert mixed.tutorials.lb.staging.contentSource == ./fixtures/content/tutorials/
 assert workspace.tutorials.lb.contentName == "lb-tutorial-mark";
 assert playground.manifest.name == "etcd-io-pr-6";
 assert playground.manifest.base == "base-pr-6";
+assert implicit.playgrounds.etcd.staging.manifest.base == "base-staging";
 assert playground.manifest.playground.accessControl.canStart == [ "anyone" ];
 assert preview.tutorials.lb.contentKind == "tutorial";
 assert preview.tutorials.lb.contentBaseName == "lb-tutorial";
@@ -104,6 +144,7 @@ assert generated.contentSource == root + "/tutorials/generated";
 pkgs.runCommand "niximiuz-integration-pipeline"
   {
     inherit generated playground fingerprints;
+    course = implicit.courses.scoped.staging;
     tutorial = preview.tutorials.lb;
     workspaceTutorial = workspace.tutorials.lb;
     nativeBuildInputs = [ pkgs.jq ];
@@ -116,9 +157,12 @@ pkgs.runCommand "niximiuz-integration-pipeline"
     test "$(cat "$tutorial/.content-name")" = lb-tutorial-pr-6
     test "$(cat "$playground/note")" = 'keep me'
     test "$(cat "$playground/content/__static__/instructions.txt")" = 'Start etcd'
-    jq -e '.targets.main == "etcd"' "$playground/docker-bake.json"
-    grep -q 'name: etcd$' "$playground/content/manifest.yaml"
-    test "$(cat "$generated/content/__static__/example.txt")" = live:etcd-io
+    jq -e '.targets.main == "test-etcd"' "$playground/docker-bake.json"
+    grep -q 'name: test-etcd$' "$playground/content/manifest.yaml"
+    grep -Fq '[STAGING] Course scoped-staging' "$course/content/index.md"
+    grep -q '^description: scoped-staging lesson-staging$' "$course/content/01-intro/00-index.md"
+    grep -q '^course/scoped scoped-staging$' "$course/content/01-intro/01-start.md"
+    test "$(cat "$generated/content/__static__/example.txt")" = live:etcd-io:generated-live
     test "$(cat "$generated/.content-name")" = generated
     if grep -q '^name:' "$generated/content/index.md"; then
       echo "Generated tutorial leaked its slug into the header" >&2

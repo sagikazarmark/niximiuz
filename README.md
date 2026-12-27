@@ -45,8 +45,8 @@ playground):
       bake = bake.lib;
       root = ./.;
       registry = "ghcr.io/you/your-labs";
-      # Any other mkContentPipeline argument (vars, environments, data,
-      # extraManifestLibExtensions, ...), and optionally `systems`.
+      # Any other mkContentPipeline argument (vars, environments,
+      # contentOverlay, ...), and optionally `systems`.
     };
 }
 ```
@@ -140,19 +140,10 @@ scheme, call `mkContentPipeline` and the projections directly:
           # Threaded into bake moduleArgs.
           kubeVersion = "v1.34.0";
         };
-        # Optional: extend the manifest-side `lib` namespace. niximiuz
-        # injects `lib.hashedCover` by default; add repo-specific helpers
-        # here instead of threading them through `extraManifestArgs`.
-        # extraManifestLibExtensions = _name: _path: _env: final: prev: {
-        #   mkDefaultMachine = ...;
+        # Optional: expose @data.entry@ in Markdown for every entry.
+        # contentOverlay = _final: prev: {
+        #   data = prev.data // { entry = prev.name; };
         # };
-        # Optional: per-entry data exposed to templates as `@data.<key>@`.
-        # Called with `{ bakeScope }` curried in so the wiring can reach
-        # module passthru / sibling vars.nix. Compose
-        # `lib.loaders.content.mkEntryData` if the `@data.bake.*@`
-        # convention fits; otherwise return whatever shape your templates
-        # want.
-        # data = { bakeScope }: name: path: { ... };
       };
     in {
       # Nested surface: `content.<kind>.<entry>.<environment>` and
@@ -420,8 +411,7 @@ mkContentPipeline {
   defaultRoot         = "docker-image://.../rootfs:ubuntu-24-04";   # override if needed
   environments        = { staging = { }; };                          # named environments besides live: { <id> = { accessControl ? null; }; }
   previewAccessControl = { canList = [ "owner" ]; canRead = [ "anyone" ]; canStart = [ "anyone" ]; };
-  vars                = { kubeVersion = "..."; ... };                 # moduleArgs passthrough
-  data                = { bakeScope }: name: path: { ... };          # per-entry template data (@data.*@); default: empty
+  vars                = { kubeVersion = "..."; ... };                 # shared values passed to bake modules
   extraImageRoots     = [ ];                                         # extra dirs with bake.nix modules
 
   # Path overrides (defaults follow the standard layout)
@@ -429,12 +419,9 @@ mkContentPipeline {
   coursesDir, templatesDir,
 
   # Escape hatches
-  extraBakeModuleArgs     = {};
-  extraBakeLibExtensions  = _final: _prev: {};
-  extraManifestLibExtensions = _name: _path: _env: _final: _prev: {}; # repo-specific manifest helpers under `lib`
-  extraManifestArgs       = _name: _path: _env: {};                  # repo-specific manifest fields
-  contentOverlay          = _final: _prev: {};                       # extend the default.nix package scope
-  extraPostResolve        = { playgrounds = env: resolved: resolved; }; # per-kind manifest defaults, any of playgrounds, tutorials, ... vendors
+  extraBakeModuleArgs     = {};                                     # bake-only overrides, after vars
+  extraBakeLibExtensions  = _final: _prev: {};                       # bake lib helpers
+  contentOverlay          = _final: _prev: {};                       # builders, manifest args, helpers and template data
 }
 ```
 
@@ -451,11 +438,11 @@ layers instead of using the preset.
   build, and sets `passthru.imageRef` for manifests. There is no moving
   tag: images don't depend on the environment, so staging, previews and live
   share them, and releasing to live pushes nothing new.
-- **Manifest lib**: every `manifest.nix` gets a `lib` attrset with
-  `lib.hashedCover`; repos extend it with
-  `extraManifestLibExtensions`.
-- **vars.nix sidecar**: per-entry `vars.nix` overrides (for both bake
-  modules and template `@data.bake.*@` data) picked up automatically.
+- **Manifest lib**: every `manifest.nix` gets `pkgs.lib` plus
+  `lib.hashedCover` and any helpers added by the [content overlay](#content-overlay).
+- **Bake arguments**: the module receives the defaults, then `vars`, then
+  `extraBakeModuleArgs`. A sibling `vars.nix` overrides that module's
+  arguments. Choose which values to expose to templates in `contentOverlay`.
 
 ## Environments
 
@@ -565,7 +552,7 @@ You are on **@env.id@**, reading @manifest.title@ (k8s @data.bake.kubeVersion@).
 | --- | --- |
 | `env` | the environment being built: `env.id` (`live`, `staging`, `pr-6`, ...), `env.isLive` |
 | `manifest` | the entry's resolved manifest (camelCase keys, as in `manifest.nix`); on a lesson page, the lesson's |
-| `data` | what the pipeline's `data` hook returns for the entry |
+| `data` | the [content overlay](#content-overlay)'s `data` (default `{}`), or the builder's explicit `data` |
 | `course`, `module` | on course pages: the course's and (modular courses) the module's manifest |
 | `args` | inside a partial: its `key="value"` arguments |
 
@@ -641,14 +628,11 @@ directly as `content.template.{render,renderFile,partialsFrom}`;
 Fields available in `manifest.nix`:
 - `name` (the entry's directory name), `env` (`{ id, isLive }`), `pkgs`,
   `bakeScope`, always provided by niximiuz.
-- `lib`, always provided by niximiuz. It includes
-  `lib.hashedCover`; repos add helpers via
-  `extraManifestLibExtensions`.
+- `lib`, including Nixpkgs helpers and `lib.hashedCover`.
 - `images`, when a bake module matches this entry, this is its
   `targets` attrset. Authors reach content-addressed refs via
   `images.<target>.passthru.imageRef`.
-- anything you injected in `extraManifestArgs` (personal defaults,
-  ...).
+- anything added to `manifestArgs` by the [content overlay](#content-overlay).
 
 ## Explicit content builders
 
@@ -686,7 +670,7 @@ mkTutorial {
 The pipeline calls `default.nix` once per environment using `callPackage`.
 Ask for Nixpkgs packages by name, or for any of the manifest arguments
 above. `lib` combines `pkgs.lib` and the manifest helpers (helpers win).
-`manifestArgs` is the original set for importing a separate manifest.
+`manifestArgs` is the same set an implicit `manifest.nix` receives.
 Nested `callPackage` calls use the same scope; `pkgs.callPackage` uses
 the ordinary Nixpkgs scope.
 
@@ -696,20 +680,59 @@ The builder supplies the entry name, environment, template defaults and
 bake file. Set `manifest.name` to change the published slug. Course
 modules and lessons still use `manifest.nix`.
 
-To share a builder across explicit entries, add a `contentOverlay` to
-`mkFlake` or `mkContentPipeline`. For example, tutorials can then request
-`mkLinuxTutorial` instead of `mkTutorial`:
+The pipeline reads `contentKind`, `contentBaseName` (before environment
+suffixes), `contentName`, `contentTitle` and `contentSource` from the
+derivation without building it. Playgrounds also expose `manifest`.
+The source fingerprint covers the discovered directory even when the
+builder takes `body` directly.
+
+## Content overlay
+
+`mkFlake` and `mkContentPipeline` apply `contentOverlay` once per entry
+and environment. Both `manifest.nix` and `default.nix` use the resulting
+builder. Use `prev` for the builder or values you are extending and
+`final` for dependencies that should see the overlay.
 
 ```nix
 contentOverlay = final: prev: {
+  lib = prev.lib // {
+    label = name: "${name}-${prev.env.id}";
+  };
+  manifestArgs = prev.manifestArgs // {
+    repoLabel = final.lib.label prev.name;
+  };
+  data = prev.data // {
+    label = final.manifestArgs.repoLabel;  # @data.label@ in Markdown
+  };
+
+  # Apply a policy to every playground, after environment transforms.
+  mkPlayground = args: prev.mkPlayground (args // {
+    postResolve = env: resolved: resolved // { base = "base-${env.id}"; };
+  });
+
+  # An optional builder that tutorials can request in default.nix.
   mkLinuxTutorial = args: prev.mkTutorial (args // {
     manifest = { categories = [ "linux" ]; } // args.manifest;
   });
 };
 ```
 
-The pipeline reads `contentKind`, `contentBaseName` (before environment
-suffixes), `contentName`, `contentTitle` and `contentSource` from the
-derivation without building it. Playgrounds also expose `manifest`.
-The source fingerprint covers the discovered directory even when the
-builder takes `body` directly.
+`prev.kind` is singular, `prev.name` is the directory name and
+`prev.entryPath` is its path. `prev.env` exposes `id` and `isLive`.
+`prev.images` and `prev.bakeScope` are also available. Only the current
+kind's builder is bound. Course modules and lessons receive the course's
+`manifestArgs` plus `nodeName`.
+
+### Migrating pipeline options
+
+| Removed option | Replacement inside `contentOverlay` |
+| --- | --- |
+| `extraManifestArgs` | Extend `prev.manifestArgs`; these fields are also available to `callPackage`. |
+| `extraManifestLibExtensions` | Extend `prev.lib` for manifests and packages. |
+| `data` | Set `data` to the entry's template values. An explicit builder can override them. |
+| `extraPostResolve.<kind>s` | Wrap the corresponding builder and supply `postResolve`, as above. |
+
+For example, to reuse a shared `vars` set in Markdown, use
+`data = niximiuz.lib.loaders.content.mkEntryData { bakeConfigData = vars; } prev.name prev.entryPath;`
+in the overlay. This merges the entry's `vars.nix` into `@data.bake.*@`
+without exposing `extraBakeModuleArgs`.

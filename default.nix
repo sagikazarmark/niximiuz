@@ -29,16 +29,6 @@
       },
       vars ? { }, # moduleArgs pass-through (kubeVersion, ...)
 
-      # Per-entry template data. Called with bakeScope curried in so
-      # repo-level wiring can reach module passthru. Templates read the
-      # returned attrset as `@data.<key>...@`. Repo-specific conventions
-      # (e.g. a `bake` key merging repo config with sibling vars.nix)
-      # live in the caller's flake.nix; compose
-      # `loaders.content.mkEntryData` if that pattern fits.
-      data ?
-        _scopeArgs: _name: _path:
-        { },
-
       # Extra roots to scan for bake.nix modules beyond playgroundsDir.
       extraImageRoots ? [ ],
 
@@ -56,31 +46,14 @@
       vendorsDir ? root + "/vendors",
       templatesDir ? root + "/_templates",
 
-      # Escape hatches
+      # Bake-only arguments override shared vars. Bake helpers are shared
+      # by all environments.
       extraBakeModuleArgs ? { },
       extraBakeLibExtensions ? _final: _prev: { },
-      # Manifest-side helper namespace extensions. Manifests always get a
-      # `lib` attrset; this hook layers repo-specific helpers onto it using
-      # nixpkgs-overlay semantics (`final: prev: { ... }`). `env` is the
-      # environment being built (content.mkEnvironment).
-      extraManifestLibExtensions ?
-        _name: _path: _env: _final: _prev:
-        { },
-      # Repo-specific manifest fields that are not helper functions. Use
-      # `extraManifestLibExtensions` for anything that belongs under `lib`.
-      extraManifestArgs ?
-        _name: _path: _env:
-        { },
-      # Extend the per-entry callPackage scope of explicit default.nix files.
-      contentOverlay ? _final: _prev: { },
 
-      # Per-kind post-resolve hooks, keyed by plural kind
-      # ({ playgrounds = env: resolved: resolved; courses = ...; }, `env`
-      # being { id, isLive }). Each runs on the resolved manifest AFTER the
-      # library's own transforms (environment name and title, access
-      # control). Use these to layer repo-specific defaults like drive-size
-      # budgets without forking the content builders.
-      extraPostResolve ? { },
+      # Extend the entry's builder, lib, manifestArgs and template data
+      # for both manifest.nix and default.nix, once per environment.
+      contentOverlay ? _final: _prev: { },
     }:
     let
       inherit (pkgs) lib;
@@ -190,52 +163,16 @@
         vendor = vendorsDir;
       };
 
-      pluralKinds = map (k: "${k}s") kinds.names;
-
-      unknownPostResolve = builtins.filter (k: !(builtins.elem k pluralKinds)) (
-        builtins.attrNames extraPostResolve
-      );
-
-      # A kind's builder with its extraPostResolve hook, if any.
-      buildWithHook =
-        kind:
-        let
-          build = content.${kinds.builderName kind};
-        in
-        if unknownPostResolve != [ ] then
-          throw "mkContentPipeline: extraPostResolve has no kind ${lib.concatStringsSep ", " unknownPostResolve} (have: ${lib.concatStringsSep ", " pluralKinds})"
-        else if extraPostResolve ? "${kind}s" then
-          args: build (args // { postResolve = extraPostResolve."${kind}s"; })
-        else
-          build;
-
-      # Manifest helper surface. Mirrors nix-docker-bake's split between
-      # plain args and a separately-extensible `lib` namespace so repos can
-      # add manifest helpers without routing them through `extraManifestArgs`.
-      manifestLibFor =
-        name: path: e:
-        lib.fix (
-          final:
-          let
-            prev = {
-              inherit (core) hashedCover;
-            };
-          in
-          prev // (extraManifestLibExtensions name path e final prev)
-        );
-
       manifestArgs = loaders.content.mkManifestArgs {
         inherit pkgs bakeScope;
         viewEnv = env.view;
-        libFor = manifestLibFor;
-        extras = extraManifestArgs;
+        libFor = _name: _path: _env: { inherit (core) hashedCover; };
       };
 
       entryLoaders = loaders.content.mkEntryLoaders {
-        perKind = lib.genAttrs kinds.names buildWithHook;
+        perKind = lib.genAttrs kinds.names (kind: content.${kinds.builderName kind});
         inherit core manifestArgs contentOverlay;
         templateDirs = loaders.content.mkTemplateDirs { globals = [ templatesDir ]; };
-        data = data { inherit bakeScope; };
         extraRootFiles =
           name: path:
           if builtins.pathExists (path + "/bake.nix") && bakeFiles ? ${name} then
