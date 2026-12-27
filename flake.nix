@@ -80,10 +80,8 @@
             core = pureCore pkgs;
           };
 
-        # Loaders: storage-convention readers. Walk repositories in the
-        # iximiuz-standard shape (manifest.nix or default.nix / bake.nix / vars.nix
-        # sidecars) and feed entries into the content builders. Pure
-        # attrset of helpers; no `pkgs` at this layer.
+        # Loaders discover content entries (manifest.nix or default.nix)
+        # and Bake modules (bake.nix). No `pkgs` at this layer.
         loaders = import ./lib/loaders;
 
         # Flake helpers: project nested content into `packages.<system>.*`.

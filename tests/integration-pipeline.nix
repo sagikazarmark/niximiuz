@@ -26,7 +26,7 @@ let
           _: file: import file (moduleArgs // { lib = pkgs.lib.fix (final: lib final { }); })
         ) modules;
       };
-    mkBakeFile = module: pkgs.writeText "bake.json" (builtins.toJSON module);
+    mkBakeFile = module: pkgs.writeText "bake.json" (builtins.toJSON { inherit (module) targets; });
   };
   bakeOptions = {
     registry = "example.org";
@@ -55,6 +55,7 @@ let
     data = {
       entry = "${prev.kind}/${baseNameOf prev.entryPath}";
       label = final.manifestArgs.repoLabel;
+      bake = prev.vars // (prev.bakeScope.modules.${prev.name}.passthru.vars or { });
     };
     mkPlayground =
       args:
@@ -191,6 +192,14 @@ in
 assert invalidRoot (root + "/missing");
 assert invalidRoot (root + "/playgrounds/etcd/bake.nix");
 assert builtins.attrNames imagesOnly.packages == [ "bake-etcd" ];
+# Only the module reads vars.nix. Its defaults yield to shared and Bake-only arguments.
+assert
+  (bakePipeline {
+    vars.imageName = "etcd";
+    extraBakeModuleArgs = { };
+  }).scope.modules.etcd.targets.main == "local-etcd";
+assert
+  (bakePipeline { extraBakeModuleArgs = { }; }).scope.modules.etcd.targets.main == "shared-etcd";
 assert !(contentOnly ? bake-etcd);
 assert contentOnly.tutorial-generated-live.drvPath == generated.drvPath;
 assert combined.playground-etcd-live.drvPath == explicit.playgrounds.etcd.live.drvPath;
@@ -249,6 +258,7 @@ pkgs.runCommand "niximiuz-integration-pipeline"
     test "$(cat "$playground/note")" = 'keep me'
     test "$(cat "$playground/content/__static__/instructions.txt")" = 'Start etcd'
     jq -e '.targets.main == "test-etcd"' "$playground/docker-bake.json"
+    grep -Fq "Image: $(jq -r '.targets.main' "$bakeFile")" "$playground/content/manifest.yaml"
     cmp "$playground/docker-bake.json" "$bakeFile"
     test ! -e "$external/docker-bake.json"
     test "$(cat "$external/refs")" = shared:test-etcd:test-etcd

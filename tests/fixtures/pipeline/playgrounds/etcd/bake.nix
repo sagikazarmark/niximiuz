@@ -1,9 +1,10 @@
 {
   lib,
   imageName,
-  prefix,
+  prefix ? (import ./vars.nix).prefix,
   ...
 }:
 {
   targets.main = lib.targetName prefix imageName;
+  passthru.vars = { inherit prefix; };
 }

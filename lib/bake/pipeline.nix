@@ -25,8 +25,8 @@ let
     extraImageRoots ++ [ playgroundsDir ]
   );
 
-  scope = loader.mkScope {
-    inherit bake modules;
+  scope = bake.mkScope {
+    inherit modules;
     moduleArgs = {
       inherit registry defaultRoot platforms;
     }

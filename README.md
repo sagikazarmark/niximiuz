@@ -16,7 +16,7 @@ Four layers, each usable on its own:
   environment. This is the higher-level interface authors work against.
 - **Loaders** (`./lib/loaders`), directory-convention readers. Discover
   `manifest.nix` or [an explicit `default.nix`](#explicit-content-builders)
-  for content, and `bake.nix` with optional `vars.nix` for images.
+  for content, and `bake.nix` for images.
 - **Pipelines** (`default.nix`), `mkContentPipeline` builds content for
   named environments, previews and workspaces. `mkBakePipeline` produces
   Docker Bake files independently. `mkFlake` connects them with
@@ -461,9 +461,9 @@ mkBakePipeline {
   build, and sets `passthru.imageRef` for manifests. There is no moving
   tag: images don't depend on the environment, so staging, previews and live
   share them, and releasing to live pushes nothing new.
-- **Bake arguments**: the module receives the defaults, then `vars`, then
-  `extraBakeModuleArgs`. A sibling `vars.nix` overrides that module's
-  arguments. Choose which values to expose to templates in `contentOverlay`.
+- **Bake arguments**: the scope combines the pipeline defaults, `vars` and
+  `extraBakeModuleArgs`, in that order. A module's function argument defaults
+  apply only when the scope does not supply a value.
 
 For explicit wiring, skip `mkBakeOverlay` and pass the pipeline through
 `contentOverlay = _final: _prev: { imageBuilds = images; };`. In an entry's
@@ -471,6 +471,45 @@ For explicit wiring, skip `mkBakeOverlay` and pass the pipeline through
 `imageBuilds.scope.modules.ubuntu.targets.main.passthru.imageRef`.
 To build that module with this entry, also set
 `rootFiles."docker-bake.json" = imageBuilds.files.ubuntu;` on the builder.
+
+### Sharing image versions with Markdown
+
+Let the module own its defaults. It can import a local `vars.nix` or use
+inline defaults. To document the version that actually goes into the image,
+publish the resolved values used for the build:
+
+```nix
+# playgrounds/containerd/bake.nix
+let
+  defaults = import ./vars.nix;
+in
+{ lib, runcVersion ? defaults.runcVersion, ... }:
+let
+  vars = { inherit runcVersion; };
+in
+{
+  targets.main = lib.mkRootTarget {
+    name = "main";
+    context = lib.mkContext ./image;
+    args = lib.toBuildArgs vars;
+  };
+  passthru.vars = vars;
+}
+```
+
+`passthru.vars` is a repository convention. Opt in with an overlay to
+make `@data.bake.runcVersion@` follow the same overrides as `RUNC_VERSION`:
+
+```nix
+contentOverlay = _final: prev: {
+  data = prev.data // {
+    bake = prev.vars // (prev.bakeScope.modules.${prev.name}.passthru.vars or { });
+  };
+};
+```
+
+This exposes shared `vars` plus the values the matching module publishes.
+Other `extraBakeModuleArgs` stay private to the Bake scope.
 
 ## Environments
 
@@ -775,8 +814,7 @@ shared `vars` at the top level. For direct `mkContentPipeline` calls,
 | `data` | Set `data` to the entry's template values. An explicit builder can override them. |
 | `extraPostResolve.<kind>s` | Wrap the corresponding builder and supply `postResolve`, as above. |
 
-For example, to reuse a shared `vars` set in Markdown, use
-`data = niximiuz.lib.loaders.bake.mkEntryData { bakeConfigData = prev.vars; } prev.name prev.entryPath;`
-in the overlay. This helper moved from `lib.loaders.content` to
-`lib.loaders.bake`. It merges the entry's `vars.nix` into `@data.bake.*@`
-without exposing `extraBakeModuleArgs`.
+`vars.nix` is no longer loaded automatically. Replace `lib.loaders.bake.loadVars`
+with an explicit import in the module, and `lib.loaders.bake.mkScope` with
+`bake.lib.mkScope` (omit the `bake` argument). Replace `mkEntryData` with
+an [overlay using the module's resolved values](#sharing-image-versions-with-markdown).
