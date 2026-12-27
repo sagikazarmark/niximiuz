@@ -69,8 +69,8 @@ That gives, for every system:
   `{ kind; name; }`, evaluated without building anything. The command
   line lists entries from it.
 - `legacyPackages.<system>.fingerprints`: a JSON map of every entry to
-  two hashes: `content`, of what it pushes, and `source`, of its source
-  directory (solvers and tests included). Compare two revisions' to find
+  two hashes: `content`, of what it pushes, and `source`, of its entry
+  and external source directories (solvers and tests included). Compare two revisions' to find
   the entries to preview (either changed) or release (content changed).
   Each entry's derivation carries its source directory as
   `contentSource`.
@@ -207,7 +207,7 @@ niximiuz lab remove tutorial foo-bar    # remove it, if it exists
 `niximiuz changed [BASE] [HEAD]` prints the entries that changed
 between the merge base of the two revisions and `HEAD`, by comparing
 their fingerprints, and how: `content` (what it pushes) and `source`
-(any file in its directory, solvers and tests included). `--content`
+(any file in the entry or its external `source` trees, including tests and solvers). `--content`
 lists only content changes: what to deploy. An empty base, or one whose
 fingerprints don't build, means every entry, both ways; a revision from
 before the source fingerprint counts every source as changed. Only
@@ -383,7 +383,7 @@ run that version's command line.
 | `mkPackages` | `{ pkgs, content }: → { "<kind>-<entry>-<environment>" = drv; "bake-<module>" = drv; ... }` | Shorthand for `lib.flake.mkPackages`. |
 | `mkEnvironmentPackages` | `{ pkgs, content }: → { "<kind>-<entry>" = drv; ... }` | The same for one environment's content, such as `content.preview { ... }`. |
 | `mkEntries` | `{ pkgs, content }: → [{ kind, name }]` | Every entry of a content pipeline, kind singular, by kind then name. Evaluates only. |
-| `mkFingerprints` | `{ pkgs, content }: → drv` | Builds a JSON object mapping `"<kind>/<entry>"` to `{ content; source; }`: SHA-256s of what the entry pushes in every named environment, and of its source directory. Two revisions' `content` differ exactly for the entries whose output changed, `source` for those with any file changed. |
+| `mkFingerprints` | `{ pkgs, content }: → drv` | Builds a JSON object mapping `"<kind>/<entry>"` to `{ content; source; }`: SHA-256s of what the entry pushes in every named environment, and of its entry and source directories. |
 | `overlays.default` | `pkgs.niximiuz` (the [command line](#command-line)), plus [labx](https://github.com/sagikazarmark/labx)'s overlay: `pkgs.labctl-bin` (labctl's release binary), `pkgs.labctl` (built from source) and `pkgs.labx` | For pushing; building content needs no extra tools. |
 | `packages.<system>.niximiuz` (`default`) | The [command line](#command-line) | `nix run github:sagikazarmark/niximiuz -- --help` |
 
@@ -412,7 +412,7 @@ mkContentPipeline {
   environments        = { staging = { }; };                          # named environments besides live: { <id> = { accessControl ? null; }; }
   previewAccessControl = { canList = [ "owner" ]; canRead = [ "anyone" ]; canStart = [ "anyone" ]; };
   vars                = { kubeVersion = "..."; ... };                 # shared values passed to bake modules
-  extraImageRoots     = [ ];                                         # extra dirs with bake.nix modules
+  extraImageRoots     = [ ];                                         # extra dirs with bake.nix modules; each must exist
 
   # Path overrides (defaults follow the standard layout)
   playgroundsDir, tutorialsDir, challengesDir, trainingsDir,
@@ -683,8 +683,10 @@ modules and lessons still use `manifest.nix`.
 The pipeline reads `contentKind`, `contentBaseName` (before environment
 suffixes), `contentName`, `contentTitle` and `contentSource` from the
 derivation without building it. Playgrounds also expose `manifest`.
-The source fingerprint covers the discovered directory even when the
-builder takes `body` directly.
+The source fingerprint always covers the discovered directory, even when
+the builder takes `body` directly. It also covers each external `source`
+directory (`contentRenderSource`) used by a named environment. A change to
+unpublished files there triggers preview and testing, but not a release.
 
 ## Content overlay
 

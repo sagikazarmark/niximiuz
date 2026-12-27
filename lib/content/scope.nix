@@ -32,9 +32,10 @@ let
       }
     )
     // {
-      # Fingerprint the discovered directory, even with a generated body
-      # or a source tree rendered from elsewhere.
+      # Keep the entry directory (including solvers and tests) distinct
+      # from the directory this environment renders.
       contentSource = path;
+      contentRenderSource = options.source or null;
     };
 
   # Keep the package set lazy for plain manifests. Custom manifest

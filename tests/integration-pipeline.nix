@@ -81,6 +81,37 @@ let
   generated = explicit.tutorials.generated.live;
   playground = preview.playgrounds.etcd;
   fingerprints = flake.mkFingerprints explicit;
+
+  # Change only a non-rendered file in staging's external source tree.
+  # The manifest is imported separately, so the published pages are identical.
+  changedSource = pipeline {
+    contentOverlay = _final: prev: {
+      mkTutorial =
+        args:
+        prev.mkTutorial (
+          args
+          // {
+            source =
+              if prev.env.isLive then
+                args.source
+              else
+                builtins.path {
+                  path = args.source;
+                  filter = path: _: baseNameOf path != "manifest.nix";
+                };
+          }
+        );
+    };
+  };
+  imagesOnly = pipeline {
+    playgroundsDir = root + "/missing";
+    extraImageRoots = [ (root + "/playgrounds") ];
+  };
+  invalidRoot =
+    dir:
+    !(builtins.tryEval (pipeline {
+      extraImageRoots = [ dir ];
+    })).success;
   # Live names are distinct, but both entries would push to the same
   # staging slug. Only the separate repository check should reject it.
   collision = pipeline {
@@ -107,6 +138,10 @@ let
     };
   };
 in
+assert invalidRoot (root + "/missing");
+assert invalidRoot (root + "/playgrounds/etcd/bake.nix");
+assert imagesOnly.playgrounds == { };
+assert builtins.attrNames imagesOnly.bakeModules == [ "etcd" ];
 assert !(builtins.tryEval (flake.mkNameCheck collision)).success;
 assert (builtins.tryEval (flake.mkNameCheck explicit)).success;
 assert
@@ -144,6 +179,7 @@ assert generated.contentSource == root + "/tutorials/generated";
 pkgs.runCommand "niximiuz-integration-pipeline"
   {
     inherit generated playground fingerprints;
+    changed = flake.mkFingerprints { tutorials.lb = changedSource.tutorials.lb; };
     course = implicit.courses.scoped.staging;
     tutorial = preview.tutorials.lb;
     workspaceTutorial = workspace.tutorials.lb;
@@ -170,5 +206,9 @@ pkgs.runCommand "niximiuz-integration-pipeline"
     fi
     jq -e '.canRead == ["anyone"]' "$generated/.access-control.json"
     jq -e 'length == 3 and (.["tutorial/generated"].source | length == 64)' "$fingerprints"
+    jq -e --slurpfile changed "$changed" '
+      .["tutorial/lb"] as $before | $changed[0]["tutorial/lb"] as $after |
+      $before.content == $after.content and $before.source != $after.source
+    ' "$fingerprints"
     touch "$out"
   ''

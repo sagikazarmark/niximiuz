@@ -29,7 +29,7 @@
       },
       vars ? { }, # moduleArgs pass-through (kubeVersion, ...)
 
-      # Extra roots to scan for bake.nix modules beyond playgroundsDir.
+      # Explicit roots must exist; the conventional playgrounds/ is optional.
       extraImageRoots ? [ ],
 
       # Explicit bake.nix modules to include in the bake scope. Useful for
@@ -84,6 +84,7 @@
 
       # ---------- images ----------
 
+      invalidImageRoot = lib.findFirst (dir: !lib.filesystem.pathIsDirectory dir) null extraImageRoots;
       imageRoots = extraImageRoots ++ [ playgroundsDir ];
       discoveredBakeModules = builtins.foldl' (
         acc: dir: acc // loaders.bake.discoverBakeModules dir
@@ -186,6 +187,8 @@
       mapEntries = f: builtins.mapAttrs (_kind: byName: builtins.mapAttrs (_name: f) byName) entries;
       forEnvironment = e: mapEntries (build: build e);
     in
+    assert lib.assertMsg (invalidImageRoot == null)
+      "mkContentPipeline: extraImageRoots: expected an existing directory at ${toString invalidImageRoot}";
     {
       bakeModules = modules;
 

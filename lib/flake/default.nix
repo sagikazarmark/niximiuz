@@ -95,18 +95,42 @@ let
   #            differ exactly when pushing it would change something,
   #            whatever caused it: its own files, shared files, an entry
   #            it refers to, the framework or a flake input.
-  #   source   its source directory (`contentSource`): differs when any
-  #            file of it does, those it doesn't push included, such as
-  #            its solver and tests. Empty without one.
+  #   source   the entry directory and any external source trees rendered
+  #            in named environments, including unpublished files such as
+  #            solvers and tests. Empty without a source.
   #
   # Building it builds every entry.
   mkFingerprints =
     content:
     let
-      # One `<key>\t<content sha256>\t<source sha256>` line per entry. The
-      # content hash covers each environment's name and output, in name
-      # order; the source hash, the source directory every environment
-      # shares.
+      # Preserve existing single-directory hashes. Combine distinct trees
+      # in environment order, never by store path (which varies by revision).
+      sourceHash =
+        byEnvironment:
+        let
+          sources = lib.unique (
+            builtins.concatMap (
+              drv:
+              let
+                entry = drv.contentSource or null;
+                source = drv.contentRenderSource or null;
+              in
+              lib.optional (entry != null) entry
+              ++ lib.optional (
+                source != null && (entry == null || !lib.hasPrefix "${toString entry}/" (toString source))
+              ) source
+            ) (builtins.attrValues byEnvironment)
+          );
+          hash = path: "hash_path ${lib.escapeShellArg "${path}"}";
+        in
+        if sources == [ ] then
+          ""
+        else if builtins.length sources == 1 then
+          "$(${hash (builtins.head sources)})"
+        else
+          "$({ ${lib.concatMapStringsSep "; " hash sources}; } | sha256sum | cut -d' ' -f1)";
+
+      # One `<key>\t<content sha256>\t<source sha256>` line per entry.
       entryLine =
         { kind, name }:
         let
@@ -115,12 +139,11 @@ let
           parts = lib.mapAttrsToList (
             environment: drv: ''printf '%s %s\n' ${lib.escapeShellArg environment} "$(hash_path ${drv})"''
           ) byEnvironment;
-          source = (lib.head (lib.attrValues byEnvironment)).contentSource or null;
         in
         ''
           printf '%s\t%s\t%s\n' ${lib.escapeShellArg key} "$({
             ${lib.concatStringsSep "\n  " parts}
-          } | sha256sum | cut -d' ' -f1)" "${if source == null then "" else "$(hash_path ${source})"}"
+          } | sha256sum | cut -d' ' -f1)" "${sourceHash byEnvironment}"
         '';
     in
     pkgs.runCommand "niximiuz-fingerprints" { nativeBuildInputs = [ pkgs.jq ]; } ''

@@ -243,8 +243,8 @@ at both revisions and compares them. So a change to shared files, to an
 entry another one refers to, to the niximiuz framework or to a flake
 input counts for exactly the entries whose output it changes, and a
 change that leaves the output alone (a refactor) doesn't. Its **source**
-changes when any file in its directory does, those it doesn't push
-included: a solver, tests, notes. A pull request previews and tests
+changes when any file in its directory or an external `source` tree
+changes, including a solver, tests or notes. A pull request previews and tests
 entries changed either way; Release deploys only those whose content
 changed (`niximiuz changed --content`): a solver or test fix alone was
 tested on the preview, and has nothing new to push. The base is the
